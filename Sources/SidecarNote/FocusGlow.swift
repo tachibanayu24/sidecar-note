@@ -113,10 +113,10 @@ private final class GlowView: NSView {
         dropShadow.shadowColor = NSColor.black.cgColor
         configure(highlight, radius: 14, opacity: 0.16, offset: CGSize(width: -5, height: 6))
         highlight.shadowColor = NSColor.white.cgColor
-        // A tight halo hugging the glass rather than a wide cloud (opacities: `updateForAppearance`).
-        configure(wash, radius: 12, opacity: 0, offset: CGSize(width: 0, height: -4))
-        configure(lower, radius: 8, opacity: 0, offset: CGSize(width: 2, height: -2))
-        configure(upper, radius: 6, opacity: 0, offset: CGSize(width: -2, height: 2))
+        // A tight halo hugging the glass rather than a wide cloud.
+        configure(wash, radius: 12, opacity: 0.18, offset: CGSize(width: 0, height: -4))
+        configure(lower, radius: 8, opacity: 0.28, offset: CGSize(width: 2, height: -2))
+        configure(upper, radius: 6, opacity: 0.34, offset: CGSize(width: -2, height: 2))
         for l in [wash, lower, upper] { halo.addSublayer(l) }
         for l in [highlight, dropShadow, halo] { outside.addSublayer(l) }
         outsideMask.fillRule = .evenOdd
@@ -165,20 +165,18 @@ private final class GlowView: NSView {
     }
 
     /// A light lift reads well on light backgrounds only; dark mode leans on the shadow instead.
-    /// The halo is faint in the dark, where colored light stands out; on light backgrounds the same light
-    /// washes out, so it keeps more strength there to remain a readable sign of focus.
+    /// The light caught inside the glass lies on the panel itself, which is dark or light with the theme:
+    /// on dark glass colored light stands out, so less of it is enough. (The halo outside lies on whatever
+    /// is behind the panel — possibly a white page in either theme — and keeps one strength.)
     private func updateForAppearance() {
         let dark = effectiveAppearance.isDark
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         highlight.shadowOpacity = dark ? 0.06 : 0.5
         dropShadow.shadowOpacity = dark ? 0.38 : 0.18
-        wash.shadowOpacity = dark ? 0.12 : 0.18
-        lower.shadowOpacity = dark ? 0.19 : 0.28
-        upper.shadowOpacity = dark ? 0.23 : 0.34
         innerUpper.shadowOpacity = dark ? 0.22 : 0.36
         innerLower.shadowOpacity = dark ? 0.22 : 0.36
-        rim.opacity = dark ? 0.38 : 0.5
+        rim.opacity = dark ? 0.42 : 0.5
         CATransaction.commit()
     }
 
