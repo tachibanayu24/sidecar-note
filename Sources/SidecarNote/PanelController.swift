@@ -120,6 +120,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
 
         let tabBarHost = NSHostingView(rootView: TabBar(store: store, onClose: { [weak self] note in self?.close(note) }))
+        // The bar takes the panel's width; its content's ideal width must never hold the panel open.
+        tabBarHost.sizingOptions = []
         tabBarHeight = tabBarHost.heightAnchor.constraint(equalToConstant: store.notes.count > 1 ? tabBarFull : tabBarCollapsed)
         for v in [editorHost, tabBarHost, toast] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -380,6 +382,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         // The loop also ends when the panel is hidden under the pointer (hotkey, gesture).
         while isShown, !isAnimating,
               let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            // `hide()` may have run while waiting for the event.
+            guard isShown, !isAnimating else { break }
             let mouse = NSEvent.mouseLocation
             let dx = mouse.x - grab.x, dy = mouse.y - grab.y
             guard moved || abs(dx) > 2 || abs(dy) > 2 else { continue }
@@ -403,7 +407,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             glow.follow(panel.frame)
             updateContentWidth()
         }
-        // Where the user lets go always counts, even right after a display change.
+        // Where the user lets go always counts, even when the displays changed during the drag.
+        arrangement = arrangementNow
         ignoreMovesUntil = .distantPast
         savePlacement(on: screen)
     }
@@ -454,7 +459,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    func windowDidEndLiveResize(_ notification: Notification) { updateContentWidth() }
+    func windowDidEndLiveResize(_ notification: Notification) {
+        updateContentWidth()
+        // The size the user lets go at always counts, like the end of a drag.
+        arrangement = arrangementNow
+        ignoreMovesUntil = .distantPast
+        savePlacement()
+    }
 
     // Focus is shown by a halo around the panel, not by changing the glass.
     func windowDidBecomeKey(_ notification: Notification) { updateGlow() }
