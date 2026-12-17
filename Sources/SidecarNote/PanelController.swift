@@ -367,9 +367,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             guard moved || abs(dx) > 2 || abs(dy) > 2 else { continue }
             moved = true
             var frame = NSRect(origin: NSPoint(x: origin.x + dx, y: origin.y + dy), size: panel.frame.size)
-            if !next.modifierFlags.contains(.command),
-               let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
-                frame = PanelPlacement.snapped(frame, in: screen.visibleFrame)
+            if let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+                frame = PanelPlacement.dragged(frame, in: screen.visibleFrame, snapping: !next.modifierFlags.contains(.command))
             }
             panel.setFrameOrigin(frame.origin)
         }

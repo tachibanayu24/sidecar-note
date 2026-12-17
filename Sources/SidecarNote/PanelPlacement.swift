@@ -58,6 +58,15 @@ struct PanelPlacement: Codable, Equatable {
 
     // MARK: Dragging
 
+    /// Where a drag may put `frame` on a display with the visible area `area`: snapped to the edges it has come
+    /// close to (unless `snapping` is off), and never with its top — the strip it is dragged by — above the
+    /// area, where the menu bar would cover it.
+    static func dragged(_ frame: NSRect, in area: NSRect, snapping: Bool) -> NSRect {
+        var f = snapping ? snapped(frame, in: area) : frame
+        f.origin.y = min(f.origin.y, area.maxY - f.height)
+        return f
+    }
+
     /// `frame` pulled onto the edges of `area` it has come close to.
     static func snapped(_ frame: NSRect, in area: NSRect) -> NSRect {
         func snap(_ value: CGFloat, to lines: [CGFloat]) -> CGFloat {

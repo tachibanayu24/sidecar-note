@@ -318,7 +318,11 @@ enum DevSelfTest {
         check("near a corner it snaps to both edges", corner.maxX == area.maxX - PanelPlacement.edgeMargin
             && corner.maxY == area.maxY - PanelPlacement.edgeMargin)
         let free = NSRect(x: 300, y: 200, width: 440, height: 500)
-        check("away from the edges it stays where it is dropped", PanelPlacement.snapped(free, in: area) == free)
+        check("away from the edges it stays where it is dropped", PanelPlacement.dragged(free, in: area, snapping: true) == free)
+        let high = NSRect(x: 300, y: 700, width: 440, height: 500)
+        check("the top never goes under the menu bar", PanelPlacement.dragged(high, in: area, snapping: true).maxY == area.maxY)
+        check("not even when placed freely", PanelPlacement.dragged(high, in: area, snapping: false).maxY == area.maxY
+            && PanelPlacement.dragged(free, in: area, snapping: false) == free)
     }
 
     /// The part of the tab bar the tabs leave empty must reach the window-drag view, not the tabs' scroll view.
