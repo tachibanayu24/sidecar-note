@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Dev builds only (`SidecarNoteDev.selftest`): exercises the editor, styler and store in-process — no windows,
 /// keyboard or focus involved — and appends PASS / FAIL lines to /tmp/sidecar-dev.log.
@@ -17,6 +18,8 @@ enum DevSelfTest {
         closeAndReopen()
         blankNotesAreDiscarded()
         legacyEncodingIsKept()
+        panelPlacement()
+        tabBarDragsWindow()
         // Some checks run on the next runloop turn (after deferred restyles); report once they're in.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             log(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
@@ -253,6 +256,91 @@ enum DevSelfTest {
         let data = (try? Data(contentsOf: url)) ?? Data()
         check("saved back as Shift_JIS", String(data: data, encoding: .shiftJIS) == "日本語のメモです"
             && String(data: data, encoding: .utf8) == nil)
+    }
+
+    private static func panelPlacement() {
+        let laptop = DisplayInfo(id: "A", frame: NSRect(x: 0, y: 0, width: 1512, height: 982),
+                                 visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 949))
+        let wide = DisplayInfo(id: "B", frame: NSRect(x: 1512, y: 0, width: 3440, height: 1440),
+                               visibleFrame: NSRect(x: 1512, y: 0, width: 3440, height: 1410))
+
+        let frame = NSRect(x: 100, y: 300, width: 500, height: 600)
+        let left = PanelPlacement(frame: frame, in: laptop.visibleFrame, display: "A")
+        check("a placement reproduces its frame", left.frame(in: laptop.visibleFrame) == frame)
+        let moved = left.frame(in: wide.visibleFrame)
+        check("a panel on the left keeps its distance to the left and top edges",
+              !left.anchorsRight && moved.minX == wide.visibleFrame.minX + 100 && moved.maxY == wide.visibleFrame.maxY - 49)
+        let right = PanelPlacement(frame: NSRect(x: 4400, y: 100, width: 500, height: 600), in: wide.visibleFrame, display: "B")
+        check("a panel on the right keeps its distance to the right edge",
+              right.anchorsRight && right.frame(in: laptop.visibleFrame).maxX == laptop.visibleFrame.maxX - 52)
+        let huge = PanelPlacement(frame: NSRect(x: 1600, y: 0, width: 3000, height: 1400), in: wide.visibleFrame, display: "B")
+        let fitted = huge.frame(in: laptop.visibleFrame)
+        check("a panel larger than the display is fitted into it", laptop.visibleFrame.contains(fitted)
+            && fitted.size == laptop.visibleFrame.size)
+        let astray = PanelPlacement(display: "A", width: 400, height: 500, anchorsRight: false, sideMargin: -300, topMargin: -80)
+        check("a panel left partly off screen comes back whole", laptop.visibleFrame.contains(astray.frame(in: laptop.visibleFrame)))
+
+        // Each arrangement of displays remembers its own placement.
+        let suite = "sidecar-selftest-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PanelPlacementStore(defaults: defaults)
+        let fresh = PanelPlacementStore.resolve(store.saved, displays: [laptop], fallback: laptop)
+        check("first launch: right edge of the pointer's display", fresh.0.anchorsRight && fresh.1 == laptop)
+        store.save(left, displays: [laptop])
+        store.save(right, displays: [laptop, wide])
+        check("docked: the placement chosen while docked", PanelPlacementStore.resolve(store.saved, displays: [wide, laptop], fallback: laptop) == (right, wide))
+        check("undocked: back to the laptop's own placement", PanelPlacementStore.resolve(store.saved, displays: [laptop], fallback: laptop) == (left, laptop))
+        let other = DisplayInfo(id: "C", frame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
+                                visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1050))
+        let unknown = PanelPlacementStore.resolve(store.saved, displays: [other], fallback: other)
+        check("unknown arrangement: the last placement, on a display that exists",
+              unknown.0.display == "C" && unknown.0.width == right.width && unknown.0.anchorsRight)
+        let scaled = DisplayInfo(id: "A", frame: NSRect(x: 0, y: 0, width: 1800, height: 1169),
+                                 visibleFrame: NSRect(x: 0, y: 0, width: 1800, height: 1136))
+        check("another resolution is another arrangement", PanelPlacementStore.configKey([scaled]) != PanelPlacementStore.configKey([laptop]))
+
+        // Sliding out towards the nearer side edge.
+        let hiddenLeft = PanelPlacement.offscreenFrame(for: frame, on: laptop.frame, others: [])
+        check("a panel on the left slides out to the left", hiddenLeft.maxX < laptop.frame.minX && hiddenLeft.minY == frame.minY)
+        let rightFrame = NSRect(x: 1000, y: 300, width: 440, height: 580)
+        check("a panel on the right slides out to the right",
+              PanelPlacement.offscreenFrame(for: rightFrame, on: laptop.frame, others: []).minX > laptop.frame.maxX)
+        let short = PanelPlacement.offscreenFrame(for: rightFrame, on: laptop.frame, others: [wide.frame])
+        check("towards a neighbouring display the slide stays short", short.minX == rightFrame.minX + 36)
+        check("away from it the slide is full", PanelPlacement.offscreenFrame(for: frame, on: laptop.frame, others: [wide.frame]) == hiddenLeft)
+
+        // Snapping while dragging.
+        let area = laptop.visibleFrame
+        let near = PanelPlacement.snapped(NSRect(x: 3, y: 400, width: 440, height: 500), in: area)
+        check("near the left edge the panel snaps to it", near.minX == area.minX + PanelPlacement.edgeMargin && near.minY == 400)
+        let corner = PanelPlacement.snapped(NSRect(x: 1070, y: 445, width: 440, height: 500), in: area)
+        check("near a corner it snaps to both edges", corner.maxX == area.maxX - PanelPlacement.edgeMargin
+            && corner.maxY == area.maxY - PanelPlacement.edgeMargin)
+        let free = NSRect(x: 300, y: 200, width: 440, height: 500)
+        check("away from the edges it stays where it is dropped", PanelPlacement.snapped(free, in: area) == free)
+    }
+
+    /// The part of the tab bar the tabs leave empty must reach the window-drag view, not the tabs' scroll view.
+    private static func tabBarDragsWindow() {
+        let folder = tempFolder()
+        write("one", to: folder.appendingPathComponent("A.md"))
+        write("two", to: folder.appendingPathComponent("B.md"))
+        let store = NoteStore(folder: folder)
+        let host = NSHostingView(rootView: TabBar(store: store, onClose: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 44), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            host.layoutSubtreeIfNeeded()
+            func hit(_ x: CGFloat) -> NSView? { host.hitTest(NSPoint(x: x, y: 20)) }
+            check("the empty part of the tab bar drags the window", hit(400) is WindowDragArea.DragView)
+            check("a tab does not", hit(40) != nil && !(hit(40) is WindowDragArea.DragView))
+            window.contentView = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     // MARK: Helpers

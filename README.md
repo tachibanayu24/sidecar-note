@@ -11,6 +11,7 @@ An always-on-top Markdown note for macOS that slides in from the edge of the scr
 ## Features
 
 - **Always at hand.** Summon it with `⌃⇧Space` or a four-finger swipe down on any trackpad (built-in or Magic Trackpad); it floats above every app and slides back out of the way.
+- **Wherever you want it.** Drag it to any spot on any display, resize it freely; every arrangement of displays remembers its own place and size.
 - **Live Markdown.** Headings, emphasis, lists, tasks, quotes, tables, links, images and syntax-highlighted code render as you type. Syntax characters only show on the line you're editing; the file stays plain Markdown.
 - **Liquid Glass.** Built on Apple's glass, from crystal clear to frosted to tinted. A soft halo — a different sky each time — tells you it has focus.
 - **Keyboard-first.** Lists continue on `Return`, `Tab` indents, `⌘↩` toggles tasks, and `⌘Z` even reopens a note you just closed.
@@ -39,6 +40,15 @@ The app lives in the menu bar (no Dock icon). It is ad-hoc signed, so build it o
 | `⌘Q` twice | Quit (a single press only shows a hint) |
 
 The note never appears over full-screen apps. While it has keyboard focus a soft halo glows around it; that halo is the only visual difference between focused and unfocused.
+
+### Window
+
+| | |
+|---|---|
+| Drag the top strip (or the empty part of the tab bar) | Move; snaps to screen edges, hold `⌘` to place it freely |
+| Drag an edge or corner | Resize |
+
+The note slides out to the side of the screen it sits closer to, and comes back to where you left it. Its place and size are remembered per arrangement of displays, so docking to an external screen and going back to the built-in one each restore their own.
 
 ### Notes & tabs
 
@@ -78,7 +88,8 @@ Notes are plain `.md` files in `~/Library/Application Support/com.tachibanayu24.
 
 | | |
 |---|---|
-| `PanelController` | The floating, non-activating panel (it takes the keyboard without activating the app, like Spotlight), Liquid Glass layers, slide animation, geometry |
+| `PanelController` | The floating, non-activating panel (it takes the keyboard without activating the app, like Spotlight), Liquid Glass layers, slide animation, dragging |
+| `PanelPlacement` | Where the panel sits: per-display-arrangement memory, edge snapping, slide direction |
 | `FocusGlow` | Click-through child window drawing the shadow and the focus halo |
 | `MarkdownStyler` | [swift-markdown](https://github.com/swiftlang/swift-markdown) AST → text attributes; syntax is dimmed or collapsed, never removed |
 | `MarkdownLayoutManager` | Draws checkboxes, bullets, code panels, quote bars, rules and images |
