@@ -345,10 +345,11 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// Remembers where the user (dragging, resizing, or through a window manager) has put the panel.
     /// Frames the app or macOS chose are not saved: they would overwrite what was chosen for that display.
-    private func savePlacement() {
+    /// The placement belongs to `screen`: by default the one showing most of the panel.
+    private func savePlacement(on screen: NSScreen? = nil) {
         savePlacementWork?.cancel()
         savePlacementWork = nil
-        guard isShown, !isAnimating, !isPlacing, !isDragging, let screen = panel.screen else { return }
+        guard isShown, !isAnimating, !isPlacing, !isDragging, let screen = screen ?? panel.screen else { return }
         // A display change is under way (its notification comes next): this frame is macOS's choice.
         guard arrangementNow == arrangement else { return }
         placements.save(PanelPlacement(frame: panel.frame, in: screen.visibleFrame), on: screen.displayInfo)
@@ -391,7 +392,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard moved else { return }
         // Where the user lets go always counts, even right after a display change.
         ignoreMovesUntil = .distantPast
-        savePlacement()
+        // Let go across two displays, it belongs to the one the pointer is on: that is where it snapped, and
+        // where it will come up next.
+        savePlacement(on: pointerScreen())
     }
 
     private func screensChanged() {
