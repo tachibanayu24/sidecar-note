@@ -295,7 +295,9 @@ enum DevSelfTest {
         check("a new display starts from the placement used last", PanelPlacementStore.resolve(store.saved, on: other) == right)
         let scaled = DisplayInfo(id: "A", frame: NSRect(x: 0, y: 0, width: 1800, height: 1169),
                                  visibleFrame: NSRect(x: 0, y: 0, width: 1800, height: 1136))
-        check("another resolution is another display", PanelPlacementStore.displayKey(scaled) != PanelPlacementStore.displayKey(laptop))
+        check("at another resolution a display starts from its own placement, not another display's",
+              PanelPlacementStore.displayKey(scaled) != PanelPlacementStore.displayKey(laptop)
+                && PanelPlacementStore.resolve(store.saved, on: scaled) == left)
         check("moving a display changes the arrangement, not the display",
               PanelPlacementStore.arrangementKey([laptop, wide]) != PanelPlacementStore.arrangementKey([laptop, other])
                 && PanelPlacementStore.arrangementKey([wide, laptop]) == PanelPlacementStore.arrangementKey([laptop, wide]))

@@ -382,7 +382,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             return
         }
         // The notification also comes for changes that keep the arrangement (waking up, the Dock): then the
-        // panel stays where it is as long as it still fits its display.
+        // panel stays where it is as long as some display still shows part of it.
         let screen = panel.screen ?? pointerScreen()
         let key = arrangementNow
         if key != arrangement {
@@ -390,7 +390,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             // macOS may have moved the window off a display that went away: not the user's choice.
             savePlacementWork?.cancel()
             ignoreMovesUntil = Date().addingTimeInterval(1)
-        } else if screen.visibleFrame.contains(panel.frame) {
+        } else if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
             return
         }
         let target = targetFrame(on: screen)
@@ -410,6 +410,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         glow.follow(panel.frame)
         schedulePlacementSave()
+        // A live resize settles once at its end; other size changes (a window manager) right away.
+        if !isAnimating, !panel.inLiveResize { updateContentWidth() }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) { updateContentWidth() }
@@ -450,6 +452,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         if !panel.isVisible {
             panel.alphaValue = 0
             panel.setFrame(offscreenFrame(for: target, on: screen.frame), display: false)
+            // Each display has its own size: lay the note out for it before it slides in.
+            panel.contentView?.layoutSubtreeIfNeeded()
+            updateContentWidth()
         }
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.orderFrontRegardless()

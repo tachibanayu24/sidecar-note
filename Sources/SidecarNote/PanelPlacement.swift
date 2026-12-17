@@ -127,6 +127,8 @@ struct PanelPlacementStore {
     func save(_ placement: PanelPlacement, on display: DisplayInfo) {
         var s = saved
         s.displays[PanelPlacementStore.displayKey(display)] = placement
+        // Also under the bare id: what this display falls back to at a resolution it hasn't been used at.
+        s.displays[display.id] = placement
         s.last = placement
         saved = s
     }
@@ -141,9 +143,11 @@ struct PanelPlacementStore {
         displays.map { "\(displayKey($0))@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.sorted().joined(separator: "|")
     }
 
-    /// The placement to use on `display`: its own, else the one saved last on any display, else the initial one.
+    /// The placement to use on `display`: its own at this resolution, else its latest at any resolution, else
+    /// the one saved last on any display, else the initial one.
     static func resolve(_ saved: Saved, on display: DisplayInfo) -> PanelPlacement {
-        saved.displays[displayKey(display)] ?? saved.last ?? .initial(in: display.visibleFrame)
+        saved.displays[displayKey(display)] ?? saved.displays[display.id] ?? saved.last
+            ?? .initial(in: display.visibleFrame)
     }
 }
 
