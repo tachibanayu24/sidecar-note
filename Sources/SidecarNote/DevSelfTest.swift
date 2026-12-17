@@ -265,40 +265,40 @@ enum DevSelfTest {
                                visibleFrame: NSRect(x: 1512, y: 0, width: 3440, height: 1410))
 
         let frame = NSRect(x: 100, y: 300, width: 500, height: 600)
-        let left = PanelPlacement(frame: frame, in: laptop.visibleFrame, display: "A")
+        let left = PanelPlacement(frame: frame, in: laptop.visibleFrame)
         check("a placement reproduces its frame", left.frame(in: laptop.visibleFrame) == frame)
         let moved = left.frame(in: wide.visibleFrame)
         check("a panel on the left keeps its distance to the left and top edges",
               !left.anchorsRight && moved.minX == wide.visibleFrame.minX + 100 && moved.maxY == wide.visibleFrame.maxY - 49)
-        let right = PanelPlacement(frame: NSRect(x: 4400, y: 100, width: 500, height: 600), in: wide.visibleFrame, display: "B")
+        let right = PanelPlacement(frame: NSRect(x: 4400, y: 100, width: 500, height: 600), in: wide.visibleFrame)
         check("a panel on the right keeps its distance to the right edge",
               right.anchorsRight && right.frame(in: laptop.visibleFrame).maxX == laptop.visibleFrame.maxX - 52)
-        let huge = PanelPlacement(frame: NSRect(x: 1600, y: 0, width: 3000, height: 1400), in: wide.visibleFrame, display: "B")
+        let huge = PanelPlacement(frame: NSRect(x: 1600, y: 0, width: 3000, height: 1400), in: wide.visibleFrame)
         let fitted = huge.frame(in: laptop.visibleFrame)
         check("a panel larger than the display is fitted into it", laptop.visibleFrame.contains(fitted)
             && fitted.size == laptop.visibleFrame.size)
-        let astray = PanelPlacement(display: "A", width: 400, height: 500, anchorsRight: false, sideMargin: -300, topMargin: -80)
+        let astray = PanelPlacement(width: 400, height: 500, anchorsRight: false, sideMargin: -300, topMargin: -80)
         check("a panel left partly off screen comes back whole", laptop.visibleFrame.contains(astray.frame(in: laptop.visibleFrame)))
 
-        // Each arrangement of displays remembers its own placement.
+        // Each display remembers its own placement.
         let suite = "sidecar-selftest-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = PanelPlacementStore(defaults: defaults)
-        let fresh = PanelPlacementStore.resolve(store.saved, displays: [laptop], fallback: laptop)
-        check("first launch: right edge of the pointer's display", fresh.0.anchorsRight && fresh.1 == laptop)
-        store.save(left, displays: [laptop])
-        store.save(right, displays: [laptop, wide])
-        check("docked: the placement chosen while docked", PanelPlacementStore.resolve(store.saved, displays: [wide, laptop], fallback: laptop) == (right, wide))
-        check("undocked: back to the laptop's own placement", PanelPlacementStore.resolve(store.saved, displays: [laptop], fallback: laptop) == (left, laptop))
+        check("first launch: at the right edge", PanelPlacementStore.resolve(store.saved, on: laptop) == .initial(in: laptop.visibleFrame))
+        store.save(left, on: laptop)
+        store.save(right, on: wide)
+        check("the external display brings back its own placement", PanelPlacementStore.resolve(store.saved, on: wide) == right)
+        check("and the built-in one its own", PanelPlacementStore.resolve(store.saved, on: laptop) == left)
         let other = DisplayInfo(id: "C", frame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
                                 visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1050))
-        let unknown = PanelPlacementStore.resolve(store.saved, displays: [other], fallback: other)
-        check("unknown arrangement: the last placement, on a display that exists",
-              unknown.0.display == "C" && unknown.0.width == right.width && unknown.0.anchorsRight)
+        check("a new display starts from the placement used last", PanelPlacementStore.resolve(store.saved, on: other) == right)
         let scaled = DisplayInfo(id: "A", frame: NSRect(x: 0, y: 0, width: 1800, height: 1169),
                                  visibleFrame: NSRect(x: 0, y: 0, width: 1800, height: 1136))
-        check("another resolution is another arrangement", PanelPlacementStore.configKey([scaled]) != PanelPlacementStore.configKey([laptop]))
+        check("another resolution is another display", PanelPlacementStore.displayKey(scaled) != PanelPlacementStore.displayKey(laptop))
+        check("moving a display changes the arrangement, not the display",
+              PanelPlacementStore.arrangementKey([laptop, wide]) != PanelPlacementStore.arrangementKey([laptop, other])
+                && PanelPlacementStore.arrangementKey([wide, laptop]) == PanelPlacementStore.arrangementKey([laptop, wide]))
 
         // Sliding out towards the nearer side edge.
         let hiddenLeft = PanelPlacement.offscreenFrame(for: frame, on: laptop.frame, others: [])

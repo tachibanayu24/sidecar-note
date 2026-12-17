@@ -12,7 +12,6 @@ struct DisplayInfo: Equatable {
 struct PanelPlacement: Codable, Equatable {
     enum Side { case left, right }
 
-    var display: String
     var width: CGFloat
     var height: CGFloat
     var anchorsRight: Bool
@@ -25,8 +24,7 @@ struct PanelPlacement: Codable, Equatable {
     static let edgeMargin: CGFloat = 8
     private static let snapDistance: CGFloat = 12
 
-    init(display: String, width: CGFloat, height: CGFloat, anchorsRight: Bool, sideMargin: CGFloat, topMargin: CGFloat) {
-        self.display = display
+    init(width: CGFloat, height: CGFloat, anchorsRight: Bool, sideMargin: CGFloat, topMargin: CGFloat) {
         self.width = width
         self.height = height
         self.anchorsRight = anchorsRight
@@ -35,16 +33,16 @@ struct PanelPlacement: Codable, Equatable {
     }
 
     /// The placement that reproduces `frame` on a display whose visible area is `area`.
-    init(frame: NSRect, in area: NSRect, display: String) {
+    init(frame: NSRect, in area: NSRect) {
         let right = frame.midX >= area.midX
-        self.init(display: display, width: frame.width, height: frame.height, anchorsRight: right,
+        self.init(width: frame.width, height: frame.height, anchorsRight: right,
                   sideMargin: right ? area.maxX - frame.maxX : frame.minX - area.minX,
                   topMargin: area.maxY - frame.maxY)
     }
 
     /// First launch: at the right edge, vertically centered.
-    static func initial(in area: NSRect, display: String) -> PanelPlacement {
-        PanelPlacement(display: display, width: defaultSize.width, height: defaultSize.height, anchorsRight: true,
+    static func initial(in area: NSRect) -> PanelPlacement {
+        PanelPlacement(width: defaultSize.width, height: defaultSize.height, anchorsRight: true,
                        sideMargin: 16, topMargin: max(16, (area.height - defaultSize.height) / 2))
     }
 
@@ -92,11 +90,11 @@ struct PanelPlacement: Codable, Equatable {
     }
 }
 
-/// Remembers the panel's placement for every arrangement of displays it has been used with, so docking to a
-/// big screen and going back to the built-in one each bring back their own position and size.
+/// Remembers the panel's placement for every display it has been used on, so the built-in screen and a big
+/// external one each bring back their own position and size.
 struct PanelPlacementStore {
     struct Saved: Codable, Equatable {
-        var configs: [String: PanelPlacement] = [:]
+        var displays: [String: PanelPlacement] = [:]
         var last: PanelPlacement?
     }
 
@@ -117,33 +115,26 @@ struct PanelPlacementStore {
         }
     }
 
-    func save(_ placement: PanelPlacement, displays: [DisplayInfo]) {
+    func save(_ placement: PanelPlacement, on display: DisplayInfo) {
         var s = saved
-        s.configs[PanelPlacementStore.configKey(displays)] = placement
+        s.displays[PanelPlacementStore.displayKey(display)] = placement
         s.last = placement
         saved = s
     }
 
-    /// Identifies an arrangement: which displays, at which size and position.
-    static func configKey(_ displays: [DisplayInfo]) -> String {
-        displays.map { d in
-            "\(d.id)@\(Int(d.frame.minX)),\(Int(d.frame.minY)),\(Int(d.frame.width))x\(Int(d.frame.height))"
-        }.sorted().joined(separator: "|")
+    /// A display at one resolution: the same screen scaled differently gets a placement of its own.
+    static func displayKey(_ display: DisplayInfo) -> String {
+        "\(display.id)@\(Int(display.frame.width))x\(Int(display.frame.height))"
     }
 
-    /// The placement to use with `displays`: the one saved for this arrangement, else the last one used
-    /// anywhere (on its own display if connected, otherwise on `fallback`, the display under the pointer),
-    /// else the initial one.
-    static func resolve(_ saved: Saved, displays: [DisplayInfo], fallback: DisplayInfo) -> (PanelPlacement, DisplayInfo) {
-        if let p = saved.configs[configKey(displays)], let d = displays.first(where: { $0.id == p.display }) {
-            return (p, d)
-        }
-        if var p = saved.last {
-            let d = displays.first { $0.id == p.display } ?? fallback
-            p.display = d.id
-            return (p, d)
-        }
-        return (.initial(in: fallback.visibleFrame, display: fallback.id), fallback)
+    /// Identifies an arrangement of displays: which ones, at which size and position.
+    static func arrangementKey(_ displays: [DisplayInfo]) -> String {
+        displays.map { "\(displayKey($0))@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.sorted().joined(separator: "|")
+    }
+
+    /// The placement to use on `display`: its own, else the one saved last on any display, else the initial one.
+    static func resolve(_ saved: Saved, on display: DisplayInfo) -> PanelPlacement {
+        saved.displays[displayKey(display)] ?? saved.last ?? .initial(in: display.visibleFrame)
     }
 }
 
