@@ -48,8 +48,14 @@ private struct AuraSky: Equatable {
     let lower: NSColor
     let wash: NSColor
 
+    /// The palettes below are vivid; the halo shows them toned down towards their own grey so it reads as
+    /// tinted light rather than as a colored outline.
+    private static let saturation: CGFloat = 0.68
+
     private static func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
-        NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        func mix(_ v: CGFloat) -> CGFloat { grey + (v - grey) * saturation }
+        return NSColor(srgbRed: mix(r), green: mix(g), blue: mix(b), alpha: 1)
     }
 
     static let all: [AuraSky] = [
@@ -120,14 +126,12 @@ private final class GlowView: NSView {
         for (l, offset) in [(innerUpper, CGSize(width: 2, height: -2)), (innerLower, CGSize(width: -2, height: 2))] {
             l.fillRule = .evenOdd
             l.fillColor = NSColor.black.cgColor
-            l.shadowRadius = 9
-            l.shadowOpacity = 0.38
+            l.shadowRadius = 7
             l.shadowOffset = offset
             inside.addSublayer(l)
         }
         rim.startPoint = CGPoint(x: 0, y: 1)
         rim.endPoint = CGPoint(x: 1, y: 0)
-        rim.opacity = 0.5
         rimMask.fillColor = nil
         rimMask.strokeColor = NSColor.black.cgColor
         rimMask.lineWidth = 1.2
@@ -161,10 +165,19 @@ private final class GlowView: NSView {
     }
 
     /// A light lift reads well on light backgrounds only; dark mode leans on the shadow instead.
+    /// The light caught inside the glass lies on the panel itself, which is dark or light with the theme:
+    /// on dark glass colored light stands out, so less of it is enough. (The halo outside lies on whatever
+    /// is behind the panel — possibly a white page in either theme — and keeps one strength.)
     private func updateForAppearance() {
         let dark = effectiveAppearance.isDark
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         highlight.shadowOpacity = dark ? 0.06 : 0.5
         dropShadow.shadowOpacity = dark ? 0.38 : 0.18
+        innerUpper.shadowOpacity = dark ? 0.22 : 0.36
+        innerLower.shadowOpacity = dark ? 0.22 : 0.36
+        rim.opacity = dark ? 0.42 : 0.5
+        CATransaction.commit()
     }
 
     func apply(_ sky: AuraSky) {
