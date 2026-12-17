@@ -13,6 +13,8 @@ struct TabBar: View {
     // pointer position only needs to re-render the lifted chip, which observes `drag` itself.
     @State private var layout = TabLayout()
     @State private var drag = DragModel()
+    /// Width of the scroll view, so the row can stretch its window-drag background across the empty part.
+    @State private var viewportWidth: CGFloat = 0
 
     private static let spacing: CGFloat = 2
 
@@ -37,8 +39,13 @@ struct TabBar: View {
                             // Keyboard shortcuts change the selection too; the glass morph follows every change.
                             .animation(.bouncy(duration: 0.38, extraBounce: 0.04), value: store.selectedID)
                         }
+                        // The scroll view swallows clicks, so the part of the bar the tabs leave empty would
+                        // not move the window; a drag area of its own behind the row covers it (and the gaps).
+                        .frame(minWidth: viewportWidth, maxHeight: .infinity, alignment: .leading)
+                        .background(WindowDragArea())
                     }
                     .scrollClipDisabled()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
                     .onChange(of: store.selectedID) { _, id in
                         withAnimation(.snappy) { proxy.scrollTo(id) }
                     }
@@ -234,13 +241,11 @@ private struct HoverCircleStyle: ButtonStyle {
 }
 
 /// Lets the empty part of the tab bar drag the borderless window.
-private struct WindowDragArea: NSViewRepresentable {
+struct WindowDragArea: NSViewRepresentable {
     final class DragView: NSView {
         override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 { return }
-            window?.performDrag(with: event)
+            (window as? NotePanel)?.beginDrag?(event)
         }
-        override var mouseDownCanMoveWindow: Bool { true }
     }
     func makeNSView(context: Context) -> NSView { DragView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
