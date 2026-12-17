@@ -13,6 +13,10 @@ enum DevSelfTest {
         syntaxFollowsCaret()
         listEditing()
         tasks()
+        typedCheckboxes()
+        movingLines()
+        draggingItems()
+        numbering()
         sourceMapCalibration()
         listRendering()
         closeAndReopen()
@@ -141,6 +145,115 @@ enum DevSelfTest {
         bold.textView.setSelectedRange(NSRange(location: 2, length: 4))
         bold.textView.toggleItalic(nil)
         check("⌘I inside bold adds italics instead of breaking it", bold.text == "***word***")
+    }
+
+    private static func typedCheckboxes() {
+        func typing(_ keys: String, into text: String = "", at location: Int? = nil) -> EditorController {
+            let editor = EditorController(text: text, styler: styler())
+            editor.textView.setSelectedRange(NSRange(location: location ?? (text as NSString).length, length: 0))
+            for key in keys { editor.textView.insertText(String(key), replacementRange: editor.textView.selectedRange()) }
+            return editor
+        }
+        let plain = typing("[]")
+        check("[] at the start of a line becomes a task", plain.text == "- [ ] ")
+        check("the caret lands after the checkbox", plain.textView.selectedRange() == NSRange(location: 6, length: 0))
+        check("and it is drawn as a checkbox", plain.storage.attribute(.mdCheckbox, at: 2, effectiveRange: nil) != nil)
+        check("[ ] too", typing("[ ]").text == "- [ ] ")
+        check("[x] becomes a checked task", typing("[x]").text == "- [x] ")
+        check("[] after a bullet keeps the bullet", typing("[]", into: "- ").text == "- [ ] ")
+        check("[] after a number keeps the number", typing("[]", into: "1. ").text == "1. [ ] ")
+        check("[] in an indented line keeps the indent", typing("[]", into: "- a\n  ").text == "- a\n  - [ ] ")
+        check("[] in front of text doesn't double the blank", typing("[]", into: " milk", at: 0).text == "- [ ] milk")
+        check("[] in the middle of a line stays as typed", typing("[]", into: "see ").text == "see []")
+        check("[link] stays as typed", typing("[a]").text == "[a]")
+        check("[] in a code block stays as typed", typing("[]", into: "```\n").text == "```\n[]")
+    }
+
+    private static func movingLines() {
+        func moved(_ text: String, caretIn needle: String, up: Bool) -> EditorController {
+            let editor = EditorController(text: text, styler: styler())
+            let at = (text as NSString).range(of: needle)
+            editor.textView.setSelectedRange(NSRange(location: NSMaxRange(at), length: 0))
+            editor.textView.moveLines(up: up)
+            return editor
+        }
+        let up = moved("- a\n- b\n- c", caretIn: "b", up: true)
+        check("⌥↑ moves an item above its sibling", up.text == "- b\n- a\n- c")
+        check("the caret stays in the item", up.textView.selectedRange() == NSRange(location: 3, length: 0))
+        check("⌥↓ moves it below", moved("- a\n- b\n- c", caretIn: "b", up: false).text == "- a\n- c\n- b")
+        check("an item takes its children along", moved("- a\n- b\n  - c\n- d", caretIn: "b", up: false).text == "- a\n- d\n- b\n  - c")
+        check("and jumps over a sibling's children", moved("- a\n  - x\n- b", caretIn: "b", up: true).text == "- b\n- a\n  - x")
+        check("the first item stays put", moved("- a\n- b", caretIn: "a", up: true).text == "- a\n- b")
+        check("a nested item doesn't leave its parent", moved("- a\n  - b\n- c", caretIn: "b", up: true).text == "- a\n  - b\n- c")
+        check("moving a numbered item renumbers the list", moved("1. a\n2. b\n3. c", caretIn: "c", up: true).text == "1. a\n2. c\n3. b")
+        check("the list keeps its first number", moved("5. a\n6. b", caretIn: "b", up: true).text == "5. b\n6. a")
+        check("a loose list keeps its blank lines", moved("- a\n\n- b", caretIn: "b", up: true).text == "- b\n\n- a")
+        check("plain lines move one line", moved("x\ny\nz", caretIn: "y", up: true).text == "y\nx\nz")
+        check("the last line doesn't move past the end", moved("x\ny\n", caretIn: "y", up: false).text == "x\ny\n")
+        check("lines with emoji keep their characters", moved("- 😀\n- 😃", caretIn: "😃", up: true).text == "- 😃\n- 😀")
+
+        let undone = moved("1. a\n2. b", caretIn: "b", up: true)
+        undone.undoManager(for: undone.textView)?.undo()
+        check("undo puts a moved item back", undone.text == "1. a\n2. b")
+
+        let selection = EditorController(text: "a\nb\nc\nd", styler: styler())
+        selection.textView.setSelectedRange(NSRange(location: 2, length: 3))   // "b\nc"
+        selection.textView.moveLines(up: false)
+        check("selected lines move together", selection.text == "a\nd\nb\nc"
+            && selection.textView.selectedRange() == NSRange(location: 4, length: 3))
+    }
+
+    private static func draggingItems() {
+        func drop(_ text: String, line: Int, before boundary: Int, indent: Int) -> String? {
+            let doc = ListDocument(text)
+            return doc.movingBlock(doc.block(at: line), toBoundary: boundary, indent: indent)?.lines.joined(separator: "\n")
+        }
+        func levels(_ text: String, dragging line: Int, at boundary: Int) -> [Int] {
+            let doc = ListDocument(text)
+            return doc.removing(doc.block(at: line)).dropLevels(at: boundary).map(\.indent)
+        }
+        check("an item dropped at the top becomes the first", drop("- a\n- b\n- c", line: 2, before: 0, indent: 0) == "- c\n- a\n- b")
+        check("an item dropped at the end becomes the last", drop("- a\n- b\n- c", line: 0, before: 3, indent: 0) == "- b\n- c\n- a")
+        check("its children are dropped with it", drop("- a\n- b\n  - c\n- d", line: 1, before: 4, indent: 0) == "- a\n- d\n- b\n  - c")
+        check("dropped among nested items it takes their level", drop("- a\n  - b\n- c", line: 2, before: 2, indent: 2) == "- a\n  - b\n  - c")
+        check("dropped out of a nested list it loses the indent, children too",
+              drop("- a\n  - b\n    - c\n- d", line: 1, before: 4, indent: 0) == "- a\n- d\n- b\n  - c")
+        check("dropping an item where it is changes nothing", drop("- a\n- b", line: 0, before: 1, indent: 0) == nil)
+        check("an item can't be dropped inside itself", drop("- a\n  - b\n  - c", line: 0, before: 2, indent: 0) == nil)
+        check("numbered: the first item dropped at the end", drop("1. a\n2. b\n3. c", line: 0, before: 3, indent: 0) == "1. b\n2. c\n3. a")
+        check("numbered: the last item dropped at the top", drop("1. a\n2. b\n3. c", line: 2, before: 0, indent: 0) == "1. c\n2. a\n3. b")
+        check("numbered: both lists are renumbered", drop("1. a\n2. b\n3. c\n\ntext\n\n1. x\n2. y", line: 1, before: 7, indent: 0)
+            == "1. a\n2. c\n\ntext\n\n1. x\n2. b\n3. y")
+        check("a bullet keeps its marker in a numbered list", drop("1. a\n2. b\n\n- x", line: 3, before: 1, indent: 0) == "1. a\n- x\n2. b\n")
+
+        check("after a nested item: its level or any ancestor's", levels("- a\n  - b\n- c", dragging: 2, at: 2) == [0, 2])
+        check("before a child: only that child's level", levels("- a\n  - b\n- c", dragging: 2, at: 1) == [2])
+        check("between siblings: their level", levels("- a\n- b\n- c", dragging: 2, at: 1) == [0])
+        check("no drop next to plain text", levels("- a\n\ntext\nmore", dragging: 0, at: 2).isEmpty)
+        check("fenced code is not a list", ListDocument("```\n- a\n```\n- b").markers.map { $0 != nil } == [false, false, false, true])
+    }
+
+    private static func numbering() {
+        func typing(_ text: String, caretAfter needle: String, _ action: (MarkdownTextView) -> Void) -> String {
+            let editor = EditorController(text: text, styler: styler())
+            editor.textView.setSelectedRange(NSRange(location: NSMaxRange((text as NSString).range(of: needle)), length: 0))
+            action(editor.textView)
+            return editor.text
+        }
+        check("Return in the middle of a numbered list renumbers the rest",
+              typing("1. a\n2. b\n3. c", caretAfter: "a") { $0.insertNewline(nil) } == "1. a\n2. \n3. b\n4. c")
+        check("Tab renumbers the items left behind",
+              typing("1. a\n2. b\n3. c", caretAfter: "b") { $0.insertTab(nil) } == "1. a\n   1. b\n2. c")
+        check("⇧Tab renumbers the list it joins",
+              typing("1. a\n   1. b\n2. c", caretAfter: "b") { $0.insertBacktab(nil) } == "1. a\n2. b\n3. c")
+        check("nested numbering is independent",
+              typing("1. a\n   1. x\n   2. y\n2. b", caretAfter: "a") { $0.insertNewline(nil) } == "1. a\n2. \n   1. x\n   2. y\n3. b")
+        check("other lists keep their numbers as written",
+              typing("1. x\n1. y\n\ntext\n\n1. a\n2. b", caretAfter: "a") { $0.insertNewline(nil) } == "1. x\n1. y\n\ntext\n\n1. a\n2. \n3. b")
+        check("a list that doesn't start at 1 keeps its start",
+              typing("7. a\n8. b", caretAfter: "a") { $0.insertNewline(nil) } == "7. a\n8. \n9. b")
+        check("numbers in fenced code are left alone",
+              typing("1. a\n```\n1. z\n1. z\n```", caretAfter: "a") { $0.insertNewline(nil) } == "1. a\n2. \n```\n1. z\n1. z\n```")
     }
 
     private static func sourceMapCalibration() {
