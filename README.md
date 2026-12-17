@@ -45,7 +45,7 @@ The note never appears over full-screen apps. While it has keyboard focus a soft
 
 | | |
 |---|---|
-| Drag the top strip (or the empty part of the tab bar) | Move; snaps to screen edges, hold `⌘` to place it freely |
+| Drag the top strip (or the empty part of the tab bar) | Move; snaps to screen edges, hold `⌘` to turn snapping off |
 | Drag an edge or corner | Resize |
 
 The note comes up on the display the pointer is on, where you left it there, and slides out to the side of the screen it sits closer to. Its place and size are remembered per display, so a big external screen and the built-in one each restore their own.

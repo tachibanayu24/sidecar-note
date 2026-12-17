@@ -377,7 +377,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         var moved = false
         flushPlacementSave()
         isDragging = true
-        while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+        // The loop also ends when the panel is hidden under the pointer (hotkey, gesture).
+        while isShown, !isAnimating,
+              let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
             let mouse = NSEvent.mouseLocation
             let dx = mouse.x - grab.x, dy = mouse.y - grab.y
             guard moved || abs(dx) > 2 || abs(dy) > 2 else { continue }
@@ -389,18 +391,28 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrameOrigin(frame.origin)
         }
         isDragging = false
-        guard moved else { return }
+        guard moved, isShown, !isAnimating else { return }
+        // Let go across two displays, the panel settles whole on the one the pointer is on: where it snapped
+        // and where it will come up next. No display is left showing half of it.
+        let screen = pointerScreen()
+        let fitted = PanelPlacement(frame: panel.frame, in: screen.visibleFrame).frame(in: screen.visibleFrame)
+        if fitted != panel.frame {
+            isPlacing = true
+            panel.setFrame(fitted, display: true, animate: true)
+            isPlacing = false
+            glow.follow(panel.frame)
+            updateContentWidth()
+        }
         // Where the user lets go always counts, even right after a display change.
         ignoreMovesUntil = .distantPast
-        // Let go across two displays, it belongs to the one the pointer is on: that is where it snapped, and
-        // where it will come up next.
-        savePlacement(on: pointerScreen())
+        savePlacement(on: screen)
     }
 
     private func screensChanged() {
         guard isShown else { return }
-        guard !isAnimating else {
-            // The slide-in is still heading for the old arrangement's frame: settle afterwards.
+        guard !isAnimating, !isDragging else {
+            // The slide-in is still heading for the old arrangement's frame (or a drag is moving the panel):
+            // settle afterwards.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.screensChanged() }
             return
         }
