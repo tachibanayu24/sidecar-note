@@ -57,6 +57,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var ignoreMovesUntil = Date.distantPast
     /// True while the app itself re-places the panel after a display change.
     private var isPlacing = false
+    /// True while the pointer is dragging the panel: only where it is let go counts.
+    private var isDragging = false
 
     private let cornerRadius: CGFloat = 24
     /// Tab bar height with tabs, and the thin drag strip left when there is only one note.
@@ -342,7 +344,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Debounced: moves arrive for every pixel of a drag. Frames the app or macOS chose are not saved:
     /// they would overwrite what was chosen for that display.
     private func schedulePlacementSave() {
-        guard isShown, !isAnimating, !isPlacing, Date() >= ignoreMovesUntil else { return }
+        guard isShown, !isAnimating, !isPlacing, !isDragging, Date() >= ignoreMovesUntil else { return }
         savePlacementWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isShown, !self.isAnimating, let screen = self.panel.screen else { return }
@@ -360,7 +362,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let grab = NSEvent.mouseLocation
         let origin = panel.frame.origin
         var moved = false
-        // The move is saved through windowDidMove, like any other.
+        isDragging = true
         while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
             let mouse = NSEvent.mouseLocation
             let dx = mouse.x - grab.x, dy = mouse.y - grab.y
@@ -372,6 +374,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
             panel.setFrameOrigin(frame.origin)
         }
+        isDragging = false
+        if moved { schedulePlacementSave() }
     }
 
     private func screensChanged() {
@@ -411,7 +415,11 @@ final class PanelController: NSObject, NSWindowDelegate {
         glow.follow(panel.frame)
         schedulePlacementSave()
         // A live resize settles once at its end; other size changes (a window manager) right away.
-        if !isAnimating, !panel.inLiveResize { updateContentWidth() }
+        if !isAnimating, !panel.inLiveResize {
+            // The editor's width follows from constraints: resolve them before measuring.
+            panel.contentView?.layoutSubtreeIfNeeded()
+            updateContentWidth()
+        }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) { updateContentWidth() }
