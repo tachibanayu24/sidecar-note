@@ -50,15 +50,6 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// The app to hand focus back to on hide: the last other app that was active.
     private(set) var previousApp: NSRunningApplication?
     private let placements = PanelPlacementStore()
-    private var savePlacementWork: DispatchWorkItem?
-    /// The arrangement of displays the panel was last placed in (`PanelPlacementStore.arrangementKey`).
-    private var arrangement = ""
-    /// Frame changes up to this moment come from a display change, not from the user.
-    private var ignoreMovesUntil = Date.distantPast
-    /// True while the app itself re-places the panel after a display change.
-    private var isPlacing = false
-    /// True while the pointer is dragging the panel: only where it is let go counts.
-    private var isDragging = false
 
     private let cornerRadius: CGFloat = 24
     /// Tab bar height with tabs, and the thin drag strip left when there is only one note.
@@ -151,7 +142,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             previousApp = front
         }
 
-        // Displays added / removed / rearranged: move a visible panel to its place in the new arrangement.
+        // Displays added / removed / rearranged: a panel left on no display comes back.
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.screensChanged() }
             .store(in: &cancellables)
@@ -330,14 +321,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
-    private var arrangementNow: String { PanelPlacementStore.arrangementKey(NSScreen.screens.map(\.displayInfo)) }
-
     /// The frame remembered for `screen`.
     private func targetFrame(on screen: NSScreen) -> NSRect {
-        let display = screen.displayInfo
-        let placement = PanelPlacementStore.resolve(placements.saved, on: display)
-        placements.adopt(placement, on: display)
-        return placement.frame(in: screen.visibleFrame)
+        PanelPlacementStore.resolve(placements.saved, on: screen.displayInfo).frame(in: screen.visibleFrame)
     }
 
     private func offscreenFrame(for frame: NSRect, on screen: NSRect) -> NSRect {
@@ -345,112 +331,47 @@ final class PanelController: NSObject, NSWindowDelegate {
                                       others: NSScreen.screens.map(\.frame).filter { $0 != screen })
     }
 
-    /// Remembers where the user (dragging, resizing, or through a window manager) has put the panel.
-    /// Frames the app or macOS chose are not saved: they would overwrite what was chosen for that display.
-    /// The placement belongs to `screen`: by default the one showing most of the panel.
-    private func savePlacement(on screen: NSScreen? = nil) {
-        savePlacementWork?.cancel()
-        savePlacementWork = nil
-        guard isShown, !isAnimating, !isPlacing, !isDragging, let screen = screen ?? panel.screen else { return }
-        // A display change is under way (its notification comes next): this frame is macOS's choice.
-        guard arrangementNow == arrangement else { return }
+    /// Remembers where the user has put the panel: called when a drag or a resize ends.
+    private func savePlacement(on screen: NSScreen) {
+        guard isShown, !isAnimating else { return }
         placements.save(PanelPlacement(frame: panel.frame, in: screen.visibleFrame), on: screen.displayInfo)
-    }
-
-    /// Debounced `savePlacement`: moves and resizes arrive for every pixel.
-    private func schedulePlacementSave() {
-        guard isShown, !isAnimating, !isPlacing, !isDragging, Date() >= ignoreMovesUntil else { return }
-        savePlacementWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.savePlacement() }
-        savePlacementWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
-    }
-
-    /// Saves now what a pending debounced save would save later (before the frame changes for another reason).
-    private func flushPlacementSave() {
-        if savePlacementWork != nil { savePlacement() }
     }
 
     /// Moves the window with the pointer until the button is released, snapping to screen edges (⌘ = no snap).
     private func drag(with event: NSEvent) {
-        guard isShown, !isAnimating else { return }
         let grab = NSEvent.mouseLocation
         let origin = panel.frame.origin
         var moved = false
-        flushPlacementSave()
-        isDragging = true
-        // The loop also ends when the panel is hidden under the pointer (hotkey, gesture).
-        while isShown, !isAnimating,
-              let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
-            // `hide()` may have run while waiting for the event.
-            guard isShown, !isAnimating else { break }
+        while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            // Hidden under the pointer (hotkey, gesture): the drag is over.
+            guard isShown, !isAnimating else { return }
             let mouse = NSEvent.mouseLocation
             let dx = mouse.x - grab.x, dy = mouse.y - grab.y
             guard moved || abs(dx) > 2 || abs(dy) > 2 else { continue }
             moved = true
-            var frame = NSRect(origin: NSPoint(x: origin.x + dx, y: origin.y + dy), size: panel.frame.size)
-            if let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
-                frame = PanelPlacement.dragged(frame, in: screen.visibleFrame, snapping: !next.modifierFlags.contains(.command))
-            }
-            panel.setFrameOrigin(frame.origin)
+            let frame = NSRect(origin: NSPoint(x: origin.x + dx, y: origin.y + dy), size: panel.frame.size)
+            panel.setFrameOrigin(PanelPlacement.dragged(frame, in: pointerScreen().visibleFrame,
+                                                        snapping: !next.modifierFlags.contains(.command)).origin)
         }
-        isDragging = false
-        guard moved, isShown, !isAnimating else { return }
-        // Let go across two displays, the panel settles whole on the one the pointer is on: where it snapped
-        // and where it will come up next. No display is left showing half of it.
-        let screen = pointerScreen()
-        let fitted = PanelPlacement(frame: panel.frame, in: screen.visibleFrame).frame(in: screen.visibleFrame)
-        if fitted != panel.frame {
-            isPlacing = true
-            panel.setFrame(fitted, display: true, animate: true)
-            isPlacing = false
-            glow.follow(panel.frame)
-            updateContentWidth()
-        }
-        // Where the user lets go always counts, even when the displays changed during the drag.
-        arrangement = arrangementNow
-        ignoreMovesUntil = .distantPast
-        savePlacement(on: screen)
+        // The panel belongs to the display the pointer is on: where it snapped, and where it comes up next.
+        if moved { savePlacement(on: pointerScreen()) }
     }
 
+    /// Displays changed: a panel that no display shows any more goes back to its remembered place.
     private func screensChanged() {
-        guard isShown else { return }
-        guard !isAnimating, !isDragging else {
-            // The slide-in is still heading for the old arrangement's frame (or a drag is moving the panel):
-            // settle afterwards.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.screensChanged() }
-            return
-        }
-        // The notification also comes for changes that keep the arrangement (waking up, the Dock): then the
-        // panel stays where it is as long as some display still shows part of it.
-        let screen = panel.screen ?? pointerScreen()
-        let key = arrangementNow
-        if key != arrangement {
-            arrangement = key
-            // macOS may have moved the window off a display that went away: not the user's choice.
-            savePlacementWork?.cancel()
-            savePlacementWork = nil
-            ignoreMovesUntil = Date().addingTimeInterval(1)
-        } else if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
-            return
-        }
-        let target = targetFrame(on: screen)
-        guard panel.frame != target else { return }
-        isPlacing = true
-        panel.setFrame(target, display: true)
-        isPlacing = false
+        guard isShown, !isAnimating, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) })
+        else { return }
+        panel.setFrame(targetFrame(on: pointerScreen()), display: true)
         glow.follow(panel.frame)
         updateContentWidth()
     }
 
     func windowDidMove(_ notification: Notification) {
         glow.follow(panel.frame)
-        schedulePlacementSave()
     }
 
     func windowDidResize(_ notification: Notification) {
         glow.follow(panel.frame)
-        schedulePlacementSave()
         // A live resize settles once at its end; other size changes (a window manager) right away.
         if !isAnimating, !panel.inLiveResize {
             // The editor's width follows from constraints: resolve them before measuring.
@@ -461,10 +382,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         updateContentWidth()
-        // The size the user lets go at always counts, like the end of a drag.
-        arrangement = arrangementNow
-        ignoreMovesUntil = .distantPast
-        savePlacement()
+        if let screen = panel.screen { savePlacement(on: screen) }
     }
 
     // Focus is shown by a halo around the panel, not by changing the glass.
@@ -497,7 +415,6 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// `takeFocus: false` only for dev previews: shows the panel (halo lit) without taking the keyboard.
     func show(takeFocus: Bool = true) {
-        arrangement = arrangementNow
         let screen = pointerScreen()
         let target = targetFrame(on: screen)
         if !panel.isVisible {
@@ -549,7 +466,6 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func hide() {
         guard isShown else { return }
-        flushPlacementSave()
         store.discardSelectedIfBlank()
         store.saveAll()
         animationGeneration += 1

@@ -293,21 +293,11 @@ enum DevSelfTest {
         let other = DisplayInfo(id: "C", frame: NSRect(x: 0, y: 0, width: 1920, height: 1080),
                                 visibleFrame: NSRect(x: 0, y: 0, width: 1920, height: 1050))
         check("a new display starts from the placement used last", PanelPlacementStore.resolve(store.saved, on: other) == right)
-        store.adopt(right, on: other)
-        store.save(left, on: wide)
-        check("and then keeps it, whatever happens on other displays", PanelPlacementStore.resolve(store.saved, on: other) == right)
-        store.adopt(left, on: laptop)
-        check("adopting never replaces a display's own placement", PanelPlacementStore.resolve(store.saved, on: wide) == left
-            && store.saved.last == left)
-        store.save(right, on: wide)
         let scaled = DisplayInfo(id: "A", frame: NSRect(x: 0, y: 0, width: 1800, height: 1169),
                                  visibleFrame: NSRect(x: 0, y: 0, width: 1800, height: 1136))
         check("at another resolution a display starts from its own placement, not another display's",
               PanelPlacementStore.displayKey(scaled) != PanelPlacementStore.displayKey(laptop)
                 && PanelPlacementStore.resolve(store.saved, on: scaled) == left)
-        check("moving a display changes the arrangement, not the display",
-              PanelPlacementStore.arrangementKey([laptop, wide]) != PanelPlacementStore.arrangementKey([laptop, other])
-                && PanelPlacementStore.arrangementKey([wide, laptop]) == PanelPlacementStore.arrangementKey([laptop, wide]))
 
         // Sliding out towards the nearer side edge.
         let hiddenLeft = PanelPlacement.offscreenFrame(for: frame, on: laptop.frame, others: [])

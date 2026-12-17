@@ -86,11 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { app.panel.show(takeFocus: false) }
         }
         observeDev("state") { app in app.logFocus("state") }
-        // Moves the panel the way a window manager would (no pointer involved), to check that the place sticks.
-        observeDev("nudge") { app in
-            let window = app.panel.panel
-            window.setFrameOrigin(NSPoint(x: window.frame.minX + 40, y: window.frame.minY - 40))
-        }
         observeDev("selftest") { _ in DevSelfTest.run() }
         // Opens Settings, records its size, and closes it again at once.
         observeDev("settings") { app in

@@ -133,24 +133,9 @@ struct PanelPlacementStore {
         saved = s
     }
 
-    /// Makes `placement` the display's own if it has none yet, so that a display the panel was never moved on
-    /// keeps showing it in the same place instead of following what is done on other displays.
-    func adopt(_ placement: PanelPlacement, on display: DisplayInfo) {
-        var s = saved
-        guard s.displays[PanelPlacementStore.displayKey(display)] == nil, s.displays[display.id] == nil else { return }
-        s.displays[PanelPlacementStore.displayKey(display)] = placement
-        s.displays[display.id] = placement
-        saved = s
-    }
-
     /// A display at one resolution: the same screen scaled differently gets a placement of its own.
     static func displayKey(_ display: DisplayInfo) -> String {
         "\(display.id)@\(Int(display.frame.width))x\(Int(display.frame.height))"
-    }
-
-    /// Identifies an arrangement of displays: which ones, at which size and position.
-    static func arrangementKey(_ displays: [DisplayInfo]) -> String {
-        displays.map { "\(displayKey($0))@\(Int($0.frame.minX)),\(Int($0.frame.minY))" }.sorted().joined(separator: "|")
     }
 
     /// The placement to use on `display`: its own at this resolution, else its latest at any resolution, else
