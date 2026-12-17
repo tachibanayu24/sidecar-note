@@ -14,7 +14,7 @@ An always-on-top Markdown note for macOS that slides in from the edge of the scr
 - **Wherever you want it.** Drag it to any spot on any display and resize it freely; every display remembers its own place and size.
 - **Live Markdown.** Headings, emphasis, lists, tasks, quotes, tables, links, images and syntax-highlighted code render as you type. Syntax characters only show on the line you're editing; the file stays plain Markdown.
 - **Liquid Glass.** Built on Apple's glass, from crystal clear to frosted to tinted. A soft halo — a different sky each time — tells you it has focus.
-- **Keyboard-first.** Lists continue on `Return`, `Tab` indents, `⌘↩` toggles tasks, and `⌘Z` even reopens a note you just closed.
+- **Keyboard-first.** Lists continue on `Return`, `Tab` indents, `⌥↑` / `⌥↓` reorder, `[]` starts a task, and `⌘Z` even reopens a note you just closed.
 - **Plain files.** Every note is a `.md` file, saved as you type.
 
 ## Install
@@ -68,6 +68,9 @@ Tabs appear once there are two notes; with one note it's just the glass. Blank n
 |---|---|
 | `Return` in a list / task / quote | Continues it; on an empty item, outdents or ends the list |
 | `Tab` / `⇧Tab` on list lines | Indent / outdent |
+| `⌥↑` / `⌥↓` | Move the list item (with its children) above / below its sibling; other lines move one line |
+| Drag the grip left of a list item | Reorder it, children included; where several levels fit, the pointer's position picks one |
+| `[]`, `[ ]` or `[x]` at the start of a line | A checkbox (`- [ ] ` in the file) |
 | `⌘↩` | Toggle the checkbox (turns plain lines, bullets and quotes into tasks) |
 | Click a checkbox | Toggle it |
 | `⌘B` `⌘I` `⌘⇧X` `⌘E` | Bold · italic · strikethrough · inline code |
@@ -75,6 +78,8 @@ Tabs appear once there are two notes; with one note it's just the glass. Blank n
 | Paste / drop an image | Saved to `assets/`, shown inline |
 | `⌘F`, `⌘G`, `⌘⇧G` | Find in note |
 | `⌘+` `⌘-` `⌘0` | Text size |
+
+Numbered lists renumber themselves when items are added, moved, indented or outdented; a list keeps the number it starts with.
 
 ### Settings (`⌘,`)
 
@@ -94,6 +99,7 @@ Notes are plain `.md` files in `~/Library/Application Support/com.tachibanayu24.
 | `MarkdownStyler` | [swift-markdown](https://github.com/swiftlang/swift-markdown) AST → text attributes; syntax is dimmed or collapsed, never removed |
 | `MarkdownLayoutManager` | Draws checkboxes, bullets, code panels, quote bars, rules and images |
 | `Editor` | A TextKit 1 editor per note: list editing, commands, IME-safe restyling |
+| `ListDocument` | The note as lines for the list commands: item blocks, moving, drop levels, renumbering |
 | `NoteStore` | Files, tabs, autosave, reopen-after-close |
 | `GestureMonitor` + `CMultitouch` | Four-finger swipe from every trackpad via MultitouchSupport |
 
@@ -113,7 +119,7 @@ swift build                        # compile
 swift scripts/make-icon.swift      # regenerate the icon
 ```
 
-The dev app never takes the keyboard and writes to `/tmp/sidecar-dev.log`. When it receives the distributed notification `SidecarNoteDev.selftest` it runs an in-process self-test of the editor commands, styling and store.
+The dev app never takes the keyboard and writes to `/tmp/sidecar-dev.log`. When it receives the distributed notification `SidecarNoteDev.selftest` it runs an in-process self-test of the editor commands, styling, store and panel placement (and saves pictures of the list grip and insertion bar to `/tmp/sidecar-dev-grip.png` and `/tmp/sidecar-dev-drop.png`).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

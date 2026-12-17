@@ -14,7 +14,7 @@ enum Placeholder {
         "Your future self will thank you.",
         "Small notes, big ideas.",
         "Tip: ⌘↩ turns any line into a task.",
-        "Tip: type - [ ] for a checkbox.",
+        "Tip: type [] for a checkbox.",
         "Tip: ⌘T opens another page.",
     ]
 

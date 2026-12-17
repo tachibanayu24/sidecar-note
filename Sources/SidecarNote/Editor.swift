@@ -189,12 +189,7 @@ final class MarkdownTextView: NSTextView {
     var canReopenClosedNote: (() -> Bool)?
     var reopenClosedNote: (() -> Void)?
 
-    private static let listPrefix = try! NSRegularExpression(
-        pattern: #"^(?<indent>[ \t]*)(?:(?<quote>>[ \t]?)|(?:(?<bullet>[-*+])|(?<num>\d{1,9})(?<delim>[.)]))[ \t]+(?<box>\[[ xX]\](?:[ \t]+|$))?)"#)
-
-    private func listMatch(_ line: String) -> NSTextCheckingResult? {
-        MarkdownTextView.listPrefix.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length))
-    }
+    private func listMatch(_ line: String) -> NSTextCheckingResult? { ListDocument.match(line) }
 
     private func group(_ m: NSTextCheckingResult, _ name: String) -> NSRange? {
         let r = m.range(withName: name)
@@ -229,7 +224,11 @@ final class MarkdownTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         // Subpixel smoothing on a translucent background makes glyphs look bold; draw like the system does on glass.
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        // The text view may leave its clip on the text container; the grip is drawn in the margin beside it.
+        NSGraphicsContext.saveGraphicsState()
         super.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
+        drawListDrag()
         guard textStorage?.length == 0, let styler else { return }
         let font = Theme.font(family: styler.family, size: styler.size + 1).adding(.italic)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.placeholderTextColor, .kern: 0.2]
@@ -263,6 +262,10 @@ final class MarkdownTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if let item = listItem(at: point), let grip = gripRect(forItemAt: item), grip.insetBy(dx: -4, dy: -3).contains(point) {
+            trackItemDrag(from: event, item: item)
+            return
+        }
         if let (value, range) = attribute(.mdCheckbox, at: point), let checked = (value as? NSNumber)?.boolValue {
             breakUndoCoalescing()
             replace(NSRange(location: range.location + 1, length: 1), with: checked ? " " : "x")
@@ -282,7 +285,10 @@ final class MarkdownTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
-        if attribute(.mdCheckbox, at: point) != nil
+        hoveredItem = listItem(at: point)
+        if let item = hoveredItem, gripRect(forItemAt: item)?.insetBy(dx: -4, dy: -3).contains(point) == true {
+            NSCursor.openHand.set()
+        } else if attribute(.mdCheckbox, at: point) != nil
             || (event.modifierFlags.contains(.command) && attribute(.mdLink, at: point) != nil) {
             NSCursor.pointingHand.set()
         }
@@ -366,6 +372,7 @@ final class MarkdownTextView: NSTextView {
                 replace(NSRange(location: line.location, length: m.range.length), with: "",
                         select: NSRange(location: line.location, length: 0))
             }
+            renumberLists()
             return
         }
 
@@ -379,14 +386,294 @@ final class MarkdownTextView: NSTextView {
         }
         if group(m, "box") != nil { prefix += "[ ] " }
         insertText("\n" + prefix, replacementRange: sel)
+        renumberLists()
     }
 
     override func insertTab(_ sender: Any?) {
-        if !indentListLines(outdent: false) { super.insertTab(sender) }
+        if indentListLines(outdent: false) { renumberLists() } else { super.insertTab(sender) }
     }
 
     override func insertBacktab(_ sender: Any?) {
-        _ = indentListLines(outdent: true)
+        if indentListLines(outdent: true) { renumberLists() }
+    }
+
+    // MARK: Typed checkboxes
+
+    private static let typedCheckbox = try! NSRegularExpression(
+        pattern: #"^[ \t]*(?<marker>(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?<box>\[(?<state>[ xX]?)\])$"#)
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        let typed = (string as? String) ?? (string as? NSAttributedString)?.string
+        if typed == "]", !hasMarkedText() { convertTypedCheckbox() }
+    }
+
+    /// "[]", "[ ]" or "[x]" typed at the start of a line (or right after a list marker) becomes a task, as in
+    /// Notion. The file still gets plain Markdown: "- [ ] ".
+    private func convertTypedCheckbox() {
+        let sel = selectedRange()
+        guard sel.length == 0, !inCodeBlock(at: sel.location) else { return }
+        let line = text.lineRange(for: NSRange(location: sel.location, length: 0))
+        let typed = text.substring(with: NSRange(location: line.location, length: sel.location - line.location))
+        guard let m = MarkdownTextView.typedCheckbox.firstMatch(in: typed, range: NSRange(location: 0, length: (typed as NSString).length)),
+              let box = group(m, "box") else { return }
+        let checked = group(m, "state").map { (typed as NSString).substring(with: $0).lowercased() == "x" } ?? false
+        var task = (group(m, "marker") == nil ? "- " : "") + (checked ? "[x]" : "[ ]")
+        // Reuse a blank that already follows instead of doubling it.
+        let hasBlank = sel.location < text.length && isBlank(text.character(at: sel.location))
+        if !hasBlank { task += " " }
+        let start = line.location + box.location
+        breakUndoCoalescing()
+        replace(NSRange(location: start, length: box.length), with: task,
+                select: NSRange(location: start + (task as NSString).length + (hasBlank ? 1 : 0), length: 0))
+    }
+
+    // MARK: Moving lines and list items
+
+    /// A grip appears left of the list item under the pointer; dragging it reorders the list.
+    private var hoveredItem: Int? {
+        didSet { if hoveredItem != oldValue { needsDisplay = true } }
+    }
+
+    private struct ItemDrag {
+        /// The dragged item's lines, in view coordinates.
+        var lifted: NSRect
+        /// Where it would land: the boundary line, its level and where to draw the insertion bar.
+        var target: (boundary: Int, indent: Int, bar: NSRect)?
+    }
+    private var itemDrag: ItemDrag? {
+        didSet { needsDisplay = true }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self && area.userInfo?["grip"] != nil { removeTrackingArea(area) }
+        // The panel is usually not the active app's key window: track the pointer regardless.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: ["grip": true]))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hoveredItem = nil
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        hoveredItem = nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == .option, !hasMarkedText(), event.keyCode == 126 || event.keyCode == 125 {
+            moveLines(up: event.keyCode == 126)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// ⌥↑ / ⌥↓: a list item trades places with its sibling (children move along); other lines move one line.
+    func moveLines(up: Bool) {
+        let doc = ListDocument(string)
+        let sel = selectedRange()
+        let first = lineIndex(of: sel.location)
+        // A selection ending right after a line break doesn't include the next line.
+        let last = max(first, lineIndex(of: NSMaxRange(sel) - (sel.length > 0 ? 1 : 0)))
+        let edit = first == last && doc.markers[first] != nil
+            ? doc.movingItem(at: first, up: up)
+            : doc.movingLines(first...last, up: up)
+        guard let edit else { return }
+        apply(edit, to: doc)
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// Renumbers the ordered lists the selection is in (after an edit that added, removed or moved items).
+    private func renumberLists() {
+        let doc = ListDocument(string)
+        let sel = selectedRange()
+        let first = lineIndex(of: sel.location)
+        let touched = doc.touchedLines(for: first...max(first, lineIndex(of: NSMaxRange(sel))))
+        apply(ListEdit(lines: doc.renumbered(touching: touched), lineMap: Array(doc.lines.indices)), to: doc)
+    }
+
+    private func lineIndex(of location: Int) -> Int {
+        var index = 0
+        var loc = 0
+        let s = text
+        let end = min(location, s.length)
+        while loc < end {
+            let found = s.range(of: "\n", options: .literal, range: NSRange(location: loc, length: end - loc))
+            guard found.location != NSNotFound else { break }
+            index += 1
+            loc = NSMaxRange(found)
+        }
+        return index
+    }
+
+    /// Writes a list edit back as one undoable change covering only the lines that differ, and carries the
+    /// selection along with its lines (anchored to the line ends: edits change indents and numbers).
+    private func apply(_ edit: ListEdit, to doc: ListDocument) {
+        let old = doc.lines, new = edit.lines
+        guard new.count == old.count, new != old else { return }
+        let edited = ListDocument(lines: new)
+        let oldStarts = old.indices.map(doc.start(ofLine:)), newStarts = new.indices.map(edited.start(ofLine:))
+        func length(_ line: String) -> Int { (line as NSString).length }
+        func moved(_ location: Int) -> Int {
+            let line = lineIndex(of: location)
+            let fromEnd = oldStarts[line] + length(old[line]) - location
+            let target = edit.lineMap[line]
+            return newStarts[target] + max(0, length(new[target]) - fromEnd)
+        }
+        let sel = selectedRange()
+        // The end of a selection belongs to its last character's line (it may sit right after a line break,
+        // at the start of a line that goes elsewhere).
+        let a = moved(sel.location)
+        let b = sel.length > 0 ? min(moved(NSMaxRange(sel) - 1) + 1, edited.start(ofLine: new.count) - 1) : a
+
+        var head = 0
+        while head < old.count, old[head] == new[head] { head += 1 }
+        var tail = 0
+        while tail < old.count - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
+        let lastChanged = old.count - 1 - tail
+        let range = NSRange(location: oldStarts[head],
+                            length: oldStarts[lastChanged] + length(old[lastChanged]) - oldStarts[head])
+        breakUndoCoalescing()
+        replace(range, with: new[head...lastChanged].joined(separator: "\n"),
+                select: NSRange(location: min(a, b), length: abs(b - a)))
+    }
+
+    // MARK: Dragging list items
+
+    /// Start of the list item line under `point` (anywhere across the view's width), if there is one.
+    private func listItem(at point: NSPoint) -> Int? {
+        guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = layoutManager.glyphIndex(for: p, in: textContainer)
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        guard p.y >= fragment.minY, p.y <= fragment.maxY else { return nil }
+        let line = text.lineRange(for: NSRange(location: layoutManager.characterIndexForGlyph(at: glyph), length: 0))
+        guard isListItem(text.substring(with: text.withoutNewline(line))), !inCodeBlock(at: line.location) else { return nil }
+        return line.location
+    }
+
+    /// x of an item's marker and the vertical centre of its first line, in view coordinates.
+    private func markerPosition(forItemAt lineStart: Int) -> NSPoint? {
+        guard let layoutManager, let storage = textStorage, lineStart < storage.length else { return nil }
+        var marker = lineStart
+        while marker < storage.length - 1, isBlank(text.character(at: marker)) { marker += 1 }
+        let glyph = layoutManager.glyphIndexForCharacter(at: marker)
+        let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let location = layoutManager.location(forGlyphAt: glyph)
+        let xHeight = styler?.bodyFont.xHeight ?? 7
+        return NSPoint(x: textContainerOrigin.x + fragment.minX + location.x,
+                       y: textContainerOrigin.y + fragment.minY + location.y - xHeight / 2)
+    }
+
+    /// The grip left of the item whose line starts at `lineStart`, in view coordinates.
+    func gripRect(forItemAt lineStart: Int) -> NSRect? {
+        markerPosition(forItemAt: lineStart).map { NSRect(x: $0.x - 18, y: $0.y - 8, width: 12, height: 16) }
+    }
+
+    private func drawListDrag() {
+        if let drag = itemDrag {
+            Theme.accent.withAlphaComponent(0.1).setFill()
+            NSBezierPath(roundedRect: drag.lifted.insetBy(dx: -4, dy: 0), xRadius: 6, yRadius: 6).fill()
+            if let bar = drag.target?.bar {
+                Theme.accent.setFill()
+                NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
+                NSBezierPath(ovalIn: NSRect(x: bar.minX - 3, y: bar.midY - 3, width: 6, height: 6)).fill()
+            }
+        } else if let item = hoveredItem, let grip = gripRect(forItemAt: item) {
+            Theme.secondaryText.withAlphaComponent(0.7).setFill()
+            for column in 0..<2 {
+                for row in 0..<3 {
+                    let dot = NSRect(x: grip.midX - 3.75 + CGFloat(column) * 5, y: grip.midY - 6.25 + CGFloat(row) * 5,
+                                     width: 2.5, height: 2.5)
+                    NSBezierPath(ovalIn: dot).fill()
+                }
+            }
+        }
+    }
+
+    /// Follows the pointer from a mouse-down on an item's grip until the button is released, then moves the
+    /// item (with its children) to where the insertion bar was.
+    private func trackItemDrag(from event: NSEvent, item lineStart: Int) {
+        let doc = ListDocument(string)
+        let block = doc.block(at: lineIndex(of: lineStart))
+        let removed = doc.removalRange(for: block)
+        let rest = doc.removing(removed)
+        let down = convert(event.locationInWindow, from: nil)
+        var dragging = false
+        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
+            let point = convert(next.locationInWindow, from: nil)
+            guard dragging || abs(point.x - down.x) > 3 || abs(point.y - down.y) > 3 else { continue }
+            if !dragging {
+                dragging = true
+                hoveredItem = nil
+                NSCursor.closedHand.set()
+            }
+            autoscroll(with: next)
+            itemDrag = ItemDrag(lifted: rect(ofLines: block, in: doc), target: dropTarget(at: point, doc: doc, block: block, removed: removed, rest: rest))
+        }
+        let target = itemDrag?.target
+        itemDrag = nil
+        NSCursor.arrow.set()
+        guard dragging else {
+            // A plain click on the grip: put the caret in the item.
+            let line = text.withoutNewline(text.lineRange(for: NSRange(location: lineStart, length: 0)))
+            setSelectedRange(NSRange(location: NSMaxRange(line), length: 0))
+            return
+        }
+        guard let target, let edit = doc.movingBlock(block, toBoundary: target.boundary, indent: target.indent) else { return }
+        apply(edit, to: doc)
+    }
+
+    /// The area covered by `lines`, across the full text width, in view coordinates.
+    private func rect(ofLines lines: Range<Int>, in doc: ListDocument) -> NSRect {
+        guard let layoutManager, let textContainer, !lines.isEmpty else { return .zero }
+        let start = doc.start(ofLine: lines.lowerBound)
+        let end = doc.start(ofLine: lines.upperBound - 1) + (doc.lines[lines.upperBound - 1] as NSString).length
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: start, length: max(1, end - start)),
+                                              actualCharacterRange: nil)
+        let bounds = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        return NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y + bounds.minY,
+                      width: textContainer.size.width, height: bounds.height)
+    }
+
+    /// The drop position nearest to `point`: a boundary between lines next to a list, and — where a position
+    /// allows several levels (after a nested item) — the deepest level the pointer has reached.
+    private func dropTarget(at point: NSPoint, doc: ListDocument, block: Range<Int>, removed: Range<Int>, rest: ListDocument)
+        -> (boundary: Int, indent: Int, bar: NSRect)? {
+        guard let layoutManager, let textContainer else { return nil }
+        // Only the lines on screen can be dropped on.
+        let visible = layoutManager.characterRange(
+            forGlyphRange: layoutManager.glyphRange(forBoundingRect: visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
+                                                    in: textContainer), actualGlyphRange: nil)
+        let firstLine = lineIndex(of: visible.location), lastLine = lineIndex(of: NSMaxRange(visible))
+
+        var best: (boundary: Int, levels: [ListDocument.DropLevel], y: CGFloat)?
+        for boundary in firstLine...min(lastLine + 1, doc.lines.count)
+            where boundary <= block.lowerBound || boundary >= block.upperBound {
+            let levels = rest.dropLevels(at: ListDocument.boundary(boundary, without: removed))
+            guard !levels.isEmpty else { continue }
+            // The boundary sits under the line above it (or on top of the first line).
+            let y = boundary > 0 ? rect(ofLines: (boundary - 1)..<boundary, in: doc).maxY
+                                 : rect(ofLines: 0..<1, in: doc).minY
+            if best == nil || abs(y - point.y) < abs(best!.y - point.y) { best = (boundary, levels, y) }
+        }
+        guard let best else { return nil }
+
+        // Levels come shallowest first; each has an existing item (in `rest`) whose marker gives its x.
+        func markerX(_ level: ListDocument.DropLevel) -> CGFloat {
+            let original = level.reference >= removed.lowerBound ? level.reference + removed.count : level.reference
+            return markerPosition(forItemAt: doc.start(ofLine: original))?.x ?? textContainerOrigin.x
+        }
+        let reached = best.levels.last { markerX($0) <= point.x + 18 } ?? best.levels[0]
+        // Dropping an item where it already is, at its own level, would change nothing.
+        guard doc.movingBlock(block, toBoundary: best.boundary, indent: reached.indent) != nil else { return nil }
+        let x = markerX(reached)
+        let bar = NSRect(x: x, y: best.y - 1, width: max(20, textContainerOrigin.x + textContainer.size.width - x), height: 2)
+        return (best.boundary, reached.indent, bar)
     }
 
     /// Indents / outdents the selected list items one level, children included. Tab nests an item under the
@@ -430,24 +717,13 @@ final class MarkdownTextView: NSTextView {
             defer { isFirst = false }
             let width = indentWidth(line)
             guard isListItem(line) || width > base else { return nil }
-            let body = isFirst ? renumbered : line
-            return String(repeating: " ", count: max(0, width + delta)) + body.drop { $0 == " " || $0 == "\t" }
+            return ListDocument.reindent(isFirst ? renumbered : line, by: delta)
         }
     }
 
-    private func isListItem(_ line: String) -> Bool {
-        guard let m = listMatch(line) else { return false }
-        return group(m, "quote") == nil
-    }
+    private func isListItem(_ line: String) -> Bool { ListDocument.marker(of: line) != nil }
 
-    /// Leading whitespace in columns (tabs stop every 4, as in CommonMark).
-    private func indentWidth(_ line: String) -> Int {
-        var width = 0
-        for c in line {
-            if c == " " { width += 1 } else if c == "\t" { width += 4 - width % 4 } else { break }
-        }
-        return width
-    }
+    private func indentWidth(_ line: String) -> Int { ListDocument.indentWidth(line) }
 
     /// Column where an item's text starts: its children must be indented at least this far.
     private func contentColumn(_ item: String) -> Int {
