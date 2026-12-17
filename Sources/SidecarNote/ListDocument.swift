@@ -74,6 +74,11 @@ struct ListDocument {
 
     var text: String { lines.joined(separator: "\n") }
 
+    /// Where line `index` starts in the text (UTF-16); `lines.count` gives the position after the last line.
+    func start(ofLine index: Int) -> Int {
+        lines.prefix(index).reduce(0) { $0 + ($1 as NSString).length + 1 }
+    }
+
     // MARK: Lines
 
     static func match(_ line: String) -> NSTextCheckingResult? {

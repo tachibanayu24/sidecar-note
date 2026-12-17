@@ -515,16 +515,8 @@ final class MarkdownTextView: NSTextView {
     private func apply(_ edit: ListEdit, to doc: ListDocument) {
         let old = doc.lines, new = edit.lines
         guard new.count == old.count, new != old else { return }
-        func starts(_ lines: [String]) -> [Int] {
-            var result: [Int] = []
-            var loc = 0
-            for line in lines {
-                result.append(loc)
-                loc += (line as NSString).length + 1
-            }
-            return result
-        }
-        let oldStarts = starts(old), newStarts = starts(new)
+        let edited = ListDocument(lines: new)
+        let oldStarts = old.indices.map(doc.start(ofLine:)), newStarts = new.indices.map(edited.start(ofLine:))
         func length(_ line: String) -> Int { (line as NSString).length }
         func moved(_ location: Int) -> Int {
             let line = lineIndex(of: location)
@@ -536,7 +528,7 @@ final class MarkdownTextView: NSTextView {
         // The end of a selection belongs to its last character's line (it may sit right after a line break,
         // at the start of a line that goes elsewhere).
         let a = moved(sel.location)
-        let b = sel.length > 0 ? min(moved(NSMaxRange(sel) - 1) + 1, (new.joined(separator: "\n") as NSString).length) : a
+        let b = sel.length > 0 ? min(moved(NSMaxRange(sel) - 1) + 1, edited.start(ofLine: new.count) - 1) : a
 
         var head = 0
         while head < old.count, old[head] == new[head] { head += 1 }
@@ -636,15 +628,11 @@ final class MarkdownTextView: NSTextView {
         apply(edit, to: doc)
     }
 
-    private func lineStart(_ index: Int, in doc: ListDocument) -> Int {
-        doc.lines.prefix(index).reduce(0) { $0 + ($1 as NSString).length + 1 }
-    }
-
     /// The area covered by `lines`, across the full text width, in view coordinates.
     private func rect(ofLines lines: Range<Int>, in doc: ListDocument) -> NSRect {
         guard let layoutManager, let textContainer, !lines.isEmpty else { return .zero }
-        let start = lineStart(lines.lowerBound, in: doc)
-        let end = lineStart(lines.upperBound - 1, in: doc) + (doc.lines[lines.upperBound - 1] as NSString).length
+        let start = doc.start(ofLine: lines.lowerBound)
+        let end = doc.start(ofLine: lines.upperBound - 1) + (doc.lines[lines.upperBound - 1] as NSString).length
         let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: start, length: max(1, end - start)),
                                               actualCharacterRange: nil)
         let bounds = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
@@ -678,7 +666,7 @@ final class MarkdownTextView: NSTextView {
         // Levels come shallowest first; each has an existing item (in `rest`) whose marker gives its x.
         func markerX(_ level: ListDocument.DropLevel) -> CGFloat {
             let original = level.reference >= removed.lowerBound ? level.reference + removed.count : level.reference
-            return markerPosition(forItemAt: lineStart(original, in: doc))?.x ?? textContainerOrigin.x
+            return markerPosition(forItemAt: doc.start(ofLine: original))?.x ?? textContainerOrigin.x
         }
         let reached = best.levels.last { markerX($0) <= point.x + 18 } ?? best.levels[0]
         // Dropping an item where it already is, at its own level, would change nothing.
