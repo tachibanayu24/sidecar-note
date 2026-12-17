@@ -375,7 +375,10 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrameOrigin(frame.origin)
         }
         isDragging = false
-        if moved { schedulePlacementSave() }
+        guard moved else { return }
+        // Where the user lets go always counts, even right after a display change.
+        ignoreMovesUntil = .distantPast
+        schedulePlacementSave()
     }
 
     private func screensChanged() {
