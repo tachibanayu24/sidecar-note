@@ -332,7 +332,10 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// The frame remembered for `screen`.
     private func targetFrame(on screen: NSScreen) -> NSRect {
-        PanelPlacementStore.resolve(placements.saved, on: screen.displayInfo).frame(in: screen.visibleFrame)
+        let display = screen.displayInfo
+        let placement = PanelPlacementStore.resolve(placements.saved, on: display)
+        placements.adopt(placement, on: display)
+        return placement.frame(in: screen.visibleFrame)
     }
 
     private func offscreenFrame(for frame: NSRect, on screen: NSRect) -> NSRect {
@@ -341,19 +344,28 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     /// Remembers where the user (dragging, resizing, or through a window manager) has put the panel.
-    /// Debounced: moves arrive for every pixel of a drag. Frames the app or macOS chose are not saved:
-    /// they would overwrite what was chosen for that display.
+    /// Frames the app or macOS chose are not saved: they would overwrite what was chosen for that display.
+    private func savePlacement() {
+        savePlacementWork?.cancel()
+        savePlacementWork = nil
+        guard isShown, !isAnimating, !isPlacing, !isDragging, let screen = panel.screen else { return }
+        // A display change is under way (its notification comes next): this frame is macOS's choice.
+        guard arrangementNow == arrangement else { return }
+        placements.save(PanelPlacement(frame: panel.frame, in: screen.visibleFrame), on: screen.displayInfo)
+    }
+
+    /// Debounced `savePlacement`: moves and resizes arrive for every pixel.
     private func schedulePlacementSave() {
         guard isShown, !isAnimating, !isPlacing, !isDragging, Date() >= ignoreMovesUntil else { return }
         savePlacementWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isShown, !self.isAnimating, let screen = self.panel.screen else { return }
-            // A display change is under way (its notification comes next): this frame is macOS's choice.
-            guard self.arrangementNow == self.arrangement else { return }
-            self.placements.save(PanelPlacement(frame: self.panel.frame, in: screen.visibleFrame), on: screen.displayInfo)
-        }
+        let work = DispatchWorkItem { [weak self] in self?.savePlacement() }
         savePlacementWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+
+    /// Saves now what a pending debounced save would save later (before the frame changes for another reason).
+    private func flushPlacementSave() {
+        if savePlacementWork != nil { savePlacement() }
     }
 
     /// Moves the window with the pointer until the button is released, snapping to screen edges (⌘ = no snap).
@@ -362,6 +374,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let grab = NSEvent.mouseLocation
         let origin = panel.frame.origin
         var moved = false
+        flushPlacementSave()
         isDragging = true
         while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
             let mouse = NSEvent.mouseLocation
@@ -378,7 +391,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard moved else { return }
         // Where the user lets go always counts, even right after a display change.
         ignoreMovesUntil = .distantPast
-        schedulePlacementSave()
+        savePlacement()
     }
 
     private func screensChanged() {
@@ -396,6 +409,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             arrangement = key
             // macOS may have moved the window off a display that went away: not the user's choice.
             savePlacementWork?.cancel()
+            savePlacementWork = nil
             ignoreMovesUntil = Date().addingTimeInterval(1)
         } else if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
             return
@@ -509,6 +523,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func hide() {
         guard isShown else { return }
+        flushPlacementSave()
         store.discardSelectedIfBlank()
         store.saveAll()
         animationGeneration += 1
