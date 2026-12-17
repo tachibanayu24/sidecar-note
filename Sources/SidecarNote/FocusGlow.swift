@@ -48,8 +48,14 @@ private struct AuraSky: Equatable {
     let lower: NSColor
     let wash: NSColor
 
+    /// The palettes below are vivid; the halo shows them toned down towards their own grey so it reads as
+    /// tinted light rather than as a colored outline.
+    private static let saturation: CGFloat = 0.68
+
     private static func c(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
-        NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        func mix(_ v: CGFloat) -> CGFloat { grey + (v - grey) * saturation }
+        return NSColor(srgbRed: mix(r), green: mix(g), blue: mix(b), alpha: 1)
     }
 
     static let all: [AuraSky] = [
@@ -107,10 +113,10 @@ private final class GlowView: NSView {
         dropShadow.shadowColor = NSColor.black.cgColor
         configure(highlight, radius: 14, opacity: 0.16, offset: CGSize(width: -5, height: 6))
         highlight.shadowColor = NSColor.white.cgColor
-        // A tight halo hugging the glass rather than a wide cloud.
-        configure(wash, radius: 12, opacity: 0.18, offset: CGSize(width: 0, height: -4))
-        configure(lower, radius: 8, opacity: 0.28, offset: CGSize(width: 2, height: -2))
-        configure(upper, radius: 6, opacity: 0.34, offset: CGSize(width: -2, height: 2))
+        // A tight, faint halo hugging the glass rather than a wide cloud.
+        configure(wash, radius: 12, opacity: 0.12, offset: CGSize(width: 0, height: -4))
+        configure(lower, radius: 8, opacity: 0.19, offset: CGSize(width: 2, height: -2))
+        configure(upper, radius: 6, opacity: 0.23, offset: CGSize(width: -2, height: 2))
         for l in [wash, lower, upper] { halo.addSublayer(l) }
         for l in [highlight, dropShadow, halo] { outside.addSublayer(l) }
         outsideMask.fillRule = .evenOdd
@@ -120,14 +126,14 @@ private final class GlowView: NSView {
         for (l, offset) in [(innerUpper, CGSize(width: 2, height: -2)), (innerLower, CGSize(width: -2, height: 2))] {
             l.fillRule = .evenOdd
             l.fillColor = NSColor.black.cgColor
-            l.shadowRadius = 9
-            l.shadowOpacity = 0.38
+            l.shadowRadius = 7
+            l.shadowOpacity = 0.22
             l.shadowOffset = offset
             inside.addSublayer(l)
         }
         rim.startPoint = CGPoint(x: 0, y: 1)
         rim.endPoint = CGPoint(x: 1, y: 0)
-        rim.opacity = 0.5
+        rim.opacity = 0.38
         rimMask.fillColor = nil
         rimMask.strokeColor = NSColor.black.cgColor
         rimMask.lineWidth = 1.2
