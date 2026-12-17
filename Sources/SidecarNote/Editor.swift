@@ -492,9 +492,7 @@ final class MarkdownTextView: NSTextView {
         let doc = ListDocument(string)
         let sel = selectedRange()
         let first = lineIndex(of: sel.location)
-        var last = lineIndex(of: NSMaxRange(sel))
-        if doc.markers[last] != nil { last = doc.block(at: last).upperBound - 1 }
-        let touched = Array(first...min(last + 1, doc.lines.count - 1))
+        let touched = doc.touchedLines(for: first...max(first, lineIndex(of: NSMaxRange(sel))))
         apply(ListEdit(lines: doc.renumbered(touching: touched), lineMap: Array(doc.lines.indices)), to: doc)
     }
 
@@ -535,7 +533,10 @@ final class MarkdownTextView: NSTextView {
             return newStarts[target] + max(0, length(new[target]) - fromEnd)
         }
         let sel = selectedRange()
-        let a = moved(sel.location), b = moved(NSMaxRange(sel))
+        // The end of a selection belongs to its last character's line (it may sit right after a line break,
+        // at the start of a line that goes elsewhere).
+        let a = moved(sel.location)
+        let b = sel.length > 0 ? min(moved(NSMaxRange(sel) - 1) + 1, (new.joined(separator: "\n") as NSString).length) : a
 
         var head = 0
         while head < old.count, old[head] == new[head] { head += 1 }
@@ -607,7 +608,8 @@ final class MarkdownTextView: NSTextView {
     private func trackItemDrag(from event: NSEvent, item lineStart: Int) {
         let doc = ListDocument(string)
         let block = doc.block(at: lineIndex(of: lineStart))
-        let rest = doc.removing(block)
+        let removed = doc.removalRange(for: block)
+        let rest = doc.removing(removed)
         let down = convert(event.locationInWindow, from: nil)
         var dragging = false
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
@@ -619,7 +621,7 @@ final class MarkdownTextView: NSTextView {
                 NSCursor.closedHand.set()
             }
             autoscroll(with: next)
-            itemDrag = ItemDrag(lifted: rect(ofLines: block, in: doc), target: dropTarget(at: point, doc: doc, block: block, rest: rest))
+            itemDrag = ItemDrag(lifted: rect(ofLines: block, in: doc), target: dropTarget(at: point, doc: doc, block: block, removed: removed, rest: rest))
         }
         let target = itemDrag?.target
         itemDrag = nil
@@ -652,7 +654,7 @@ final class MarkdownTextView: NSTextView {
 
     /// The drop position nearest to `point`: a boundary between lines next to a list, and — where a position
     /// allows several levels (after a nested item) — the deepest level the pointer has reached.
-    private func dropTarget(at point: NSPoint, doc: ListDocument, block: Range<Int>, rest: ListDocument)
+    private func dropTarget(at point: NSPoint, doc: ListDocument, block: Range<Int>, removed: Range<Int>, rest: ListDocument)
         -> (boundary: Int, indent: Int, bar: NSRect)? {
         guard let layoutManager, let textContainer else { return nil }
         // Only the lines on screen can be dropped on.
@@ -664,7 +666,7 @@ final class MarkdownTextView: NSTextView {
         var best: (boundary: Int, levels: [ListDocument.DropLevel], y: CGFloat)?
         for boundary in firstLine...min(lastLine + 1, doc.lines.count)
             where boundary <= block.lowerBound || boundary >= block.upperBound {
-            let levels = rest.dropLevels(at: boundary >= block.upperBound ? boundary - block.count : boundary)
+            let levels = rest.dropLevels(at: ListDocument.boundary(boundary, without: removed))
             guard !levels.isEmpty else { continue }
             // The boundary sits under the line above it (or on top of the first line).
             let y = boundary > 0 ? rect(ofLines: (boundary - 1)..<boundary, in: doc).maxY
@@ -675,13 +677,12 @@ final class MarkdownTextView: NSTextView {
 
         // Levels come shallowest first; each has an existing item (in `rest`) whose marker gives its x.
         func markerX(_ level: ListDocument.DropLevel) -> CGFloat {
-            let original = level.reference >= block.lowerBound ? level.reference + block.count : level.reference
+            let original = level.reference >= removed.lowerBound ? level.reference + removed.count : level.reference
             return markerPosition(forItemAt: lineStart(original, in: doc))?.x ?? textContainerOrigin.x
         }
         let reached = best.levels.last { markerX($0) <= point.x + 18 } ?? best.levels[0]
         // Dropping an item where it already is, at its own level, would change nothing.
-        let ownIndent = doc.markers[block.lowerBound]?.indent
-        if reached.indent == ownIndent, best.boundary == block.lowerBound || best.boundary == block.upperBound { return nil }
+        guard doc.movingBlock(block, toBoundary: best.boundary, indent: reached.indent) != nil else { return nil }
         let x = markerX(reached)
         let bar = NSRect(x: x, y: best.y - 1, width: max(20, textContainerOrigin.x + textContainer.size.width - x), height: 2)
         return (best.boundary, reached.indent, bar)

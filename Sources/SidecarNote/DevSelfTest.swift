@@ -197,6 +197,16 @@ enum DevSelfTest {
         undone.undoManager(for: undone.textView)?.undo()
         check("undo puts a moved item back", undone.text == "1. a\n2. b")
 
+        let lineEnd = EditorController(text: "a\nb\nc\nd", styler: styler())
+        lineEnd.textView.setSelectedRange(NSRange(location: 2, length: 2))   // "b\n", as after a triple click
+        lineEnd.textView.moveLines(up: false)
+        check("a selection ending after a line break stays on its line", lineEnd.text == "a\nc\nb\nd"
+            && lineEnd.textView.selectedRange() == NSRange(location: 4, length: 2))
+        let several = EditorController(text: "1. a\n2. b\n3. c", styler: styler())
+        several.textView.setSelectedRange(NSRange(location: 5, length: 9))   // items b and c
+        several.textView.moveLines(up: true)
+        check("several numbered items moved together are renumbered", several.text == "1. b\n2. c\n3. a")
+
         let selection = EditorController(text: "a\nb\nc\nd", styler: styler())
         selection.textView.setSelectedRange(NSRange(location: 2, length: 3))   // "b\nc"
         selection.textView.moveLines(up: false)
@@ -211,7 +221,8 @@ enum DevSelfTest {
         }
         func levels(_ text: String, dragging line: Int, at boundary: Int) -> [Int] {
             let doc = ListDocument(text)
-            return doc.removing(doc.block(at: line)).dropLevels(at: boundary).map(\.indent)
+            let removed = doc.removalRange(for: doc.block(at: line))
+            return doc.removing(removed).dropLevels(at: ListDocument.boundary(boundary, without: removed)).map(\.indent)
         }
         check("an item dropped at the top becomes the first", drop("- a\n- b\n- c", line: 2, before: 0, indent: 0) == "- c\n- a\n- b")
         check("an item dropped at the end becomes the last", drop("- a\n- b\n- c", line: 0, before: 3, indent: 0) == "- b\n- c\n- a")
@@ -232,6 +243,26 @@ enum DevSelfTest {
         check("between siblings: their level", levels("- a\n- b\n- c", dragging: 2, at: 1) == [0])
         check("no drop next to plain text", levels("- a\n\ntext\nmore", dragging: 0, at: 2).isEmpty)
         check("fenced code is not a list", ListDocument("```\n- a\n```\n- b").markers.map { $0 != nil } == [false, false, false, true])
+        check("a longer fence is closed only by one as long",
+              ListDocument("````md\n```\n1. z\n```\n````\n1. a").markers.map { $0 != nil } == [false, false, false, false, false, true])
+        check("a fence may open on an item's own line",
+              ListDocument("- ```sh\n  1. no\n  ```\n\n1. a\n1. b").markers.map { $0 != nil } == [true, false, false, false, true, true])
+
+        // An item is dragged with everything that belongs to it.
+        check("an item's fenced code moves with it, tabs intact",
+              drop("- x\n- build\n  ```make\n  all:\n  \tgcc\n\n  y\n  ```\n- z", line: 1, before: 0, indent: 0)
+                == "- build\n  ```make\n  all:\n  \tgcc\n\n  y\n  ```\n- x\n- z")
+        check("so do its later paragraphs", drop("- a\n\n  more about a\n- b", line: 0, before: 4, indent: 0) == "- b\n- a\n\n  more about a")
+        check("and text continuing its paragraph", drop("- a\nwrapped\n- b", line: 0, before: 3, indent: 0) == "- b\n- a\nwrapped")
+        check("tabs in an item's own indent survive a move at the same level", drop("- x\n- a\n\t- b", line: 1, before: 0, indent: 0) == "- a\n\t- b\n- x")
+        check("no drop between an item and its own content", levels("- x\n  ```\n  code\n  ```\n- y", dragging: 4, at: 1).isEmpty
+            && levels("- x\n  more about x\n- y\n- z", dragging: 3, at: 1).isEmpty)
+        check("but after that content", levels("- x\n  ```\n  code\n  ```\n- y\n- z", dragging: 5, at: 4) == [0])
+
+        // Loose lists: the blank line that sets an item apart travels with it.
+        check("loose: the first item dropped at the end", drop("1. a\n\n2. b\n\n3. c", line: 0, before: 5, indent: 0) == "1. b\n\n2. c\n\n3. a")
+        check("loose: a middle item dropped at the top", drop("1. a\n\n2. b\n\n3. c", line: 2, before: 0, indent: 0) == "1. b\n\n2. a\n\n3. c")
+        check("loose: the last item dropped at the top", drop("- a\n\n- b\n\n- c", line: 4, before: 0, indent: 0) == "- c\n\n- a\n\n- b")
     }
 
     /// Drives the editor's own drag loop with events posted to this app's queue (nothing leaves the process),
@@ -310,6 +341,16 @@ enum DevSelfTest {
               typing("1. x\n1. y\n\ntext\n\n1. a\n2. b", caretAfter: "a") { $0.insertNewline(nil) } == "1. x\n1. y\n\ntext\n\n1. a\n2. \n3. b")
         check("a list that doesn't start at 1 keeps its start",
               typing("7. a\n8. b", caretAfter: "a") { $0.insertNewline(nil) } == "7. a\n8. \n9. b")
+        check("a fence ends the list above it",
+              typing("1. a\n\n```sh\nmake\n```\n\n1. other\n1. list", caretAfter: "a") { $0.insertNewline(nil) }
+                == "1. a\n2. \n\n```sh\nmake\n```\n\n1. other\n1. list")
+        check("so do a quote and a rule", typing("1. a\n> q\n1. x\n1. y\n---\n1. z\n1. w", caretAfter: "a") { $0.insertNewline(nil) }
+            == "1. a\n2. \n> q\n1. x\n1. y\n---\n1. z\n1. w")
+        check("Tab in a loose list renumbers the items left behind",
+              typing("1. a\n\n2. b\n\n3. c", caretAfter: "b") { $0.insertTab(nil) } == "1. a\n\n   1. b\n\n2. c")
+        let nine = (1...9).map { "\($0). i\($0)" }.joined(separator: "\n") + "\n   - child\n   ```\n   \tcode\n   ```"
+        check("a number growing wider takes the item's children and code along",
+              typing(nine, caretAfter: "i1") { $0.insertNewline(nil) }.hasSuffix("10. i9\n    - child\n    ```\n    \tcode\n    ```"))
         check("numbers in fenced code are left alone",
               typing("1. a\n```\n1. z\n1. z\n```", caretAfter: "a") { $0.insertNewline(nil) } == "1. a\n2. \n```\n1. z\n1. z\n```")
     }
