@@ -16,6 +16,7 @@ enum DevSelfTest {
         typedCheckboxes()
         movingLines()
         draggingItems()
+        draggingInTheEditor()
         numbering()
         sourceMapCalibration()
         listRendering()
@@ -231,6 +232,63 @@ enum DevSelfTest {
         check("between siblings: their level", levels("- a\n- b\n- c", dragging: 2, at: 1) == [0])
         check("no drop next to plain text", levels("- a\n\ntext\nmore", dragging: 0, at: 2).isEmpty)
         check("fenced code is not a list", ListDocument("```\n- a\n```\n- b").markers.map { $0 != nil } == [false, false, false, true])
+    }
+
+    /// Drives the editor's own drag loop with events posted to this app's queue (nothing leaves the process),
+    /// and saves what the grip and the insertion bar look like to /tmp for a visual check.
+    private static func draggingInTheEditor() {
+        let editor = EditorController(text: "- a\n  - b\n- c\n\n1. x\n2. y", styler: styler())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 190), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        guard let content = window.contentView, let layoutManager = editor.textView.layoutManager else { return }
+        editor.scrollView.frame = content.bounds
+        content.addSubview(editor.scrollView)
+        let tv = editor.textView
+        layoutManager.ensureLayout(for: editor.container)
+        let c = (editor.text as NSString).range(of: "- c").location
+        guard let grip = tv.gripRect(forItemAt: c), let first = tv.gripRect(forItemAt: 0) else {
+            check("list items have a grip", false)
+            return
+        }
+        func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: tv.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        let start = NSPoint(x: grip.midX, y: grip.midY), end = NSPoint(x: first.midX, y: first.minY - 1)
+        guard let move = event(.mouseMoved, at: start), let down = event(.leftMouseDown, at: start),
+              let drag = event(.leftMouseDragged, at: end), let up = event(.leftMouseUp, at: end) else { return }
+
+        tv.mouseMoved(with: move)
+        snapshot(content, to: "/tmp/sidecar-dev-grip.png")
+        // The drag is waiting in the queue when the loop starts; the timer fires inside the loop, once it
+        // has taken the drag in: a picture, then the release.
+        NSApp.postEvent(drag, atStart: false)
+        nonisolated(unsafe) let release = up
+        let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+            MainActor.assumeIsolated { snapshot(content, to: "/tmp/sidecar-dev-drop.png") }
+            NSApp.postEvent(release, atStart: false)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        tv.mouseDown(with: down)
+        check("dragging an item's grip above the first item moves it there", editor.text == "- c\n- a\n  - b\n\n1. x\n2. y")
+        editor.scrollView.removeFromSuperview()
+    }
+
+    private static func snapshot(_ view: NSView, to path: String) {
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        // Light text on a dark ground, as on dark glass.
+        view.appearance = NSAppearance(named: .darkAqua)
+        if let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor(white: 0.16, alpha: 1).setFill()
+            NSRect(origin: .zero, size: rep.size).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     private static func numbering() {

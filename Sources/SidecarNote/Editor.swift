@@ -224,7 +224,10 @@ final class MarkdownTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         // Subpixel smoothing on a translucent background makes glyphs look bold; draw like the system does on glass.
         NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        // The text view may leave its clip on the text container; the grip is drawn in the margin beside it.
+        NSGraphicsContext.saveGraphicsState()
         super.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
         drawListDrag()
         guard textStorage?.length == 0, let styler else { return }
         let font = Theme.font(family: styler.family, size: styler.size + 1).adding(.italic)
@@ -573,7 +576,8 @@ final class MarkdownTextView: NSTextView {
                        y: textContainerOrigin.y + fragment.minY + location.y - xHeight / 2)
     }
 
-    private func gripRect(forItemAt lineStart: Int) -> NSRect? {
+    /// The grip left of the item whose line starts at `lineStart`, in view coordinates.
+    func gripRect(forItemAt lineStart: Int) -> NSRect? {
         markerPosition(forItemAt: lineStart).map { NSRect(x: $0.x - 18, y: $0.y - 8, width: 12, height: 16) }
     }
 
@@ -587,11 +591,11 @@ final class MarkdownTextView: NSTextView {
                 NSBezierPath(ovalIn: NSRect(x: bar.minX - 3, y: bar.midY - 3, width: 6, height: 6)).fill()
             }
         } else if let item = hoveredItem, let grip = gripRect(forItemAt: item) {
-            Theme.secondaryText.withAlphaComponent(0.55).setFill()
+            Theme.secondaryText.withAlphaComponent(0.7).setFill()
             for column in 0..<2 {
                 for row in 0..<3 {
-                    let dot = NSRect(x: grip.midX - 3.5 + CGFloat(column) * 4.5, y: grip.midY - 5.5 + CGFloat(row) * 4.5,
-                                     width: 2.2, height: 2.2)
+                    let dot = NSRect(x: grip.midX - 3.75 + CGFloat(column) * 5, y: grip.midY - 6.25 + CGFloat(row) * 5,
+                                     width: 2.5, height: 2.5)
                     NSBezierPath(ovalIn: dot).fill()
                 }
             }
