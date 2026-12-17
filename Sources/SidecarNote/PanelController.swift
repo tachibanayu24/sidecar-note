@@ -50,6 +50,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// The app to hand focus back to on hide: the last other app that was active.
     private(set) var previousApp: NSRunningApplication?
     private let placements = PanelPlacementStore()
+    private var savePlacementWork: DispatchWorkItem?
+    /// The arrangement of displays the panel was last placed for (`PanelPlacementStore.configKey`).
+    private var arrangement = ""
+    /// Frame changes up to this moment come from a display change, not from the user.
+    private var ignoreMovesUntil = Date.distantPast
 
     private let cornerRadius: CGFloat = 24
     /// Tab bar height with tabs, and the thin drag strip left when there is only one note.
@@ -319,11 +324,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
     }
 
-    /// The frame remembered for the current arrangement of displays, and the display it is on.
-    private func targetFrame() -> (frame: NSRect, screen: NSRect) {
-        let (placement, display) = PanelPlacementStore.resolve(
-            placements.saved, displays: NSScreen.screens.map(\.displayInfo), fallback: pointerScreen().displayInfo)
-        return (placement.frame(in: display.visibleFrame), display.frame)
+    private var displays: [DisplayInfo] { NSScreen.screens.map(\.displayInfo) }
+
+    /// The placement remembered for the current arrangement of displays, and the display it is on.
+    /// `fallback` is the display to use when the remembered one is not connected.
+    private func target(fallback: NSScreen) -> (placement: PanelPlacement, display: DisplayInfo) {
+        PanelPlacementStore.resolve(placements.saved, displays: displays, fallback: fallback.displayInfo)
     }
 
     private func offscreenFrame(for frame: NSRect, on screen: NSRect) -> NSRect {
@@ -331,12 +337,22 @@ final class PanelController: NSObject, NSWindowDelegate {
                                       others: NSScreen.screens.map(\.frame).filter { $0 != screen })
     }
 
-    /// Only called when the user has moved or resized the panel: frame changes made by macOS (a display
-    /// went away) must not overwrite what was chosen for that arrangement.
-    private func savePlacement() {
-        guard isShown, !isAnimating, let screen = panel.screen else { return }
-        placements.save(PanelPlacement(frame: panel.frame, in: screen.visibleFrame, display: screen.displayUUID),
-                        displays: NSScreen.screens.map(\.displayInfo))
+    /// Remembers where the user (dragging, resizing, or through a window manager) has put the panel.
+    /// Debounced: moves arrive for every pixel of a drag. Frames the app or macOS chose are not saved:
+    /// they would overwrite what was chosen for that arrangement.
+    private func schedulePlacementSave() {
+        guard isShown, !isAnimating, Date() >= ignoreMovesUntil else { return }
+        savePlacementWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isShown, !self.isAnimating, let screen = self.panel.screen else { return }
+            let displays = self.displays
+            // A display change is under way (its notification comes next): this frame is macOS's choice.
+            guard PanelPlacementStore.configKey(displays) == self.arrangement else { return }
+            self.placements.save(PanelPlacement(frame: self.panel.frame, in: screen.visibleFrame, display: screen.displayUUID),
+                                 displays: displays)
+        }
+        savePlacementWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     /// Moves the window with the pointer until the button is released, snapping to screen edges (⌘ = no snap).
@@ -345,6 +361,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let grab = NSEvent.mouseLocation
         let origin = panel.frame.origin
         var moved = false
+        // The move is saved through windowDidMove, like any other.
         while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type != .leftMouseUp {
             let mouse = NSEvent.mouseLocation
             let dx = mouse.x - grab.x, dy = mouse.y - grab.y
@@ -357,7 +374,6 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
             panel.setFrameOrigin(frame.origin)
         }
-        if moved { savePlacement() }
     }
 
     private func screensChanged() {
@@ -367,21 +383,31 @@ final class PanelController: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.screensChanged() }
             return
         }
-        let target = targetFrame().frame
-        guard panel.frame != target else { return }
-        panel.setFrame(target, display: true)
+        savePlacementWork?.cancel()
+        ignoreMovesUntil = Date().addingTimeInterval(1)
+        // The notification also comes for changes that keep the arrangement (waking up, the Dock): then the
+        // panel stays where it is, unless no display shows it any more.
+        let key = PanelPlacementStore.configKey(displays)
+        let reachable = NSScreen.screens.contains { $0.visibleFrame.intersects(panel.frame) }
+        guard key != arrangement || !reachable else { return }
+        arrangement = key
+        let (placement, display) = target(fallback: panel.screen ?? pointerScreen())
+        panel.setFrame(placement.frame(in: display.visibleFrame), display: true)
         glow.follow(panel.frame)
         updateContentWidth()
     }
 
-    func windowDidMove(_ notification: Notification) { glow.follow(panel.frame) }
-
-    func windowDidResize(_ notification: Notification) { glow.follow(panel.frame) }
-
-    func windowDidEndLiveResize(_ notification: Notification) {
-        savePlacement()
-        updateContentWidth()
+    func windowDidMove(_ notification: Notification) {
+        glow.follow(panel.frame)
+        schedulePlacementSave()
     }
+
+    func windowDidResize(_ notification: Notification) {
+        glow.follow(panel.frame)
+        schedulePlacementSave()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) { updateContentWidth() }
 
     // Focus is shown by a halo around the panel, not by changing the glass.
     func windowDidBecomeKey(_ notification: Notification) { updateGlow() }
@@ -413,13 +439,24 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     /// `takeFocus: false` only for dev previews: shows the panel (halo lit) without taking the keyboard.
     func show(takeFocus: Bool = true) {
-        let (target, screen) = targetFrame()
-        if !panel.isVisible {
+        arrangement = PanelPlacementStore.configKey(displays)
+        var (placement, display) = target(fallback: pointerScreen())
+        var target = placement.frame(in: display.visibleFrame)
+        let wasVisible = panel.isVisible
+        if !wasVisible {
             panel.alphaValue = 0
-            panel.setFrame(offscreenFrame(for: target, on: screen), display: false)
+            panel.setFrame(offscreenFrame(for: target, on: display.frame), display: false)
         }
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.orderFrontRegardless()
+        // The remembered display is showing a full-screen app (the panel joins no full-screen Space): come up
+        // on the display being used instead, without remembering that.
+        let pointer = pointerScreen().displayInfo
+        if !wasVisible, !panel.isOnActiveSpace, pointer.id != display.id {
+            display = pointer
+            target = placement.frame(in: display.visibleFrame)
+            panel.setFrame(offscreenFrame(for: target, on: display.frame), display: false)
+        }
         glow.follow(panel.frame)
         // Above the panel: the glass must not sample its own halo (the halo paints the rim itself).
         if glow.parent == nil { panel.addChildWindow(glow, ordered: .above) }
