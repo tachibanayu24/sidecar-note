@@ -83,7 +83,7 @@ Numbered lists renumber themselves when items are added, moved, indented or outd
 
 ### Settings (`⌘,`)
 
-Shortcut, four-finger swipe, theme, focus glow, opacity (Apple's clear glass → regular glass → tinted), font, text size, notes folder, launch at login, menu bar icon.
+Shortcut, four-finger swipe, theme, focus glow, opacity (tinted clear glass → frosted → nearly solid), font, text size, notes folder, launch at login, menu bar icon.
 
 ### Files
 
