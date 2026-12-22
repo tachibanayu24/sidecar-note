@@ -39,7 +39,9 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let editorHost = FadingTopView()
     private var tabBarHeight: NSLayoutConstraint!
     private let toast = ToastView()
+    private let clearGlass = NSGlassEffectView()
     private let glass = NSGlassEffectView()
+    private let sheen = GlassSheen()
     private lazy var glow = FocusGlowWindow(cornerRadius: cornerRadius)
     private var currentEditor: EditorController?
     private var cancellables = Set<AnyCancellable>()
@@ -98,13 +100,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         // Two real Liquid Glass layers, always fully opaque (a faded glass view would show an unblurred desktop
         // through it, which is not glass): Apple's clear glass at the bottom, regular glass above it faded in by
         // the Opacity setting. Both sit behind the content so the text never fades.
-        let clearGlass = NSGlassEffectView()
         clearGlass.style = .clear
         clearGlass.cornerRadius = cornerRadius
         glass.style = .regular
         glass.cornerRadius = cornerRadius
         let content = NSView()
-        for v in [clearGlass, glass, content] {
+        sheen.cornerRadius = cornerRadius
+        for v in [clearGlass, glass, sheen, content] {
             v.frame = root.bounds
             v.autoresizingMask = [.width, .height]
             root.addSubview(v)
@@ -199,13 +201,17 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func applyAppearance() {
         panel.appearance = prefs.theme.appearance
         glow.appearance = prefs.theme.appearance
-        let base = panel.effectiveAppearance.isDark
-            ? NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1)
+        let isDark = panel.effectiveAppearance.isDark
+        // Smoked glass in dark mode, milk glass in light mode.
+        let base = isDark
+            ? NSColor(srgbRed: 0.035, green: 0.04, blue: 0.06, alpha: 1)
             : NSColor(srgbRed: 0.985, green: 0.985, blue: 0.98, alpha: 1)
-        // 0 = Apple's clear glass, 0.5 = regular glass, 1 = regular glass with a solid tint.
+        // 0 = tinted clear glass, 0.5 = frosted as well, 1 = nearly solid.
         let v = prefs.opacity
+        clearGlass.tintColor = base.withAlphaComponent(isDark ? 0.56 : 0.3)
         glass.alphaValue = min(1, v / 0.5)
-        glass.tintColor = v > 0.5 ? base.withAlphaComponent((v - 0.5) / 0.5 * 0.85) : nil
+        glass.tintColor = base.withAlphaComponent((isDark ? 0.56 : 0.3) + max(0, v - 0.5) * 0.9)
+        sheen.isDark = isDark
     }
 
     private func appearanceChanged() {
@@ -513,6 +519,52 @@ final class PanelController: NSObject, NSWindowDelegate {
         focusEditor()
         // Already-key windows (e.g. re-shown mid hide animation) get no becomeKey callback.
         updateGlow()
+    }
+}
+
+/// What makes a dark pane read as glass: light caught along the top edge, fading into the surface, and a
+/// hairline all the way round.
+final class GlassSheen: NSView {
+    private let gradient = CAGradientLayer()
+    private let rim = CAGradientLayer()
+    private let rimMask = CAShapeLayer()
+    var cornerRadius: CGFloat = 24
+    var isDark = true { didSet { needsLayout = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(gradient)
+        layer?.addSublayer(rim)
+        rimMask.fillColor = nil
+        rimMask.strokeColor = NSColor.black.cgColor
+        rimMask.lineWidth = 1
+        rim.mask = rimMask
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let light = isDark ? NSColor.white : NSColor.white
+        // AppKit layers are not flipped: 1 is the top.
+        gradient.frame = bounds
+        gradient.startPoint = CGPoint(x: 0.5, y: 1)
+        gradient.endPoint = CGPoint(x: 0.5, y: 0)
+        gradient.colors = [light.withAlphaComponent(isDark ? 0.07 : 0.35).cgColor, light.withAlphaComponent(0).cgColor]
+        gradient.locations = [0, NSNumber(value: Double(min(1, 110 / max(bounds.height, 1))))]
+        rim.frame = bounds
+        rim.startPoint = CGPoint(x: 0.5, y: 1)
+        rim.endPoint = CGPoint(x: 0.5, y: 0)
+        rim.colors = [light.withAlphaComponent(isDark ? 0.3 : 0.7).cgColor, light.withAlphaComponent(isDark ? 0.07 : 0.3).cgColor]
+        rimMask.frame = bounds
+        rimMask.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: cornerRadius - 0.5,
+                              cornerHeight: cornerRadius - 0.5, transform: nil)
+        CATransaction.commit()
     }
 }
 

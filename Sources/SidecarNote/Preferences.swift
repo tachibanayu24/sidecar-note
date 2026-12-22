@@ -43,7 +43,7 @@ final class Preferences: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var gestureEnabled: Bool { didSet { defaults.set(gestureEnabled, forKey: "gestureEnabled") } }
-    /// 0 = Apple's clear Liquid Glass, 0.5 = regular Liquid Glass, 1 = tinted, nearly solid.
+    /// 0 = tinted clear Liquid Glass, 0.5 = frosted as well, 1 = nearly solid.
     @Published var opacity: Double { didSet { defaults.set(opacity, forKey: "opacity") } }
     @Published var fontFamily: FontFamily { didSet { defaults.set(fontFamily.rawValue, forKey: "fontFamily") } }
     @Published var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
