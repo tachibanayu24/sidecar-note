@@ -25,6 +25,11 @@ enum DevSelfTest {
         legacyEncodingIsKept()
         panelPlacement()
         tabBarDragsWindow()
+        linkPolicy()
+        clickingLinks()
+        remoteImagePolicy()
+        remoteImageLoading()
+        deepNesting()
         // Some checks run on the next runloop turn (after deferred restyles); report once they're in.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             log(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
@@ -555,6 +560,208 @@ enum DevSelfTest {
             check("a tab does not", hit(40) != nil && !(hit(40) is WindowDragArea.DragView))
             window.contentView = nil
             try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    private static func linkPolicy() {
+        let base = tempFolder()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let folder = base.appendingPathComponent("Notes"), outside = base.appendingPathComponent("Notes2")
+        for dir in ["Notes/assets", "Notes/X.app", "Notes/dir.md", "Notes2"] {
+            try? fm.createDirectory(at: base.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        for name in ["A b.md", "assets/i.PNG", "run.command", "run.sh", "page.html", "plain", "exec.md"] {
+            write("x", to: folder.appendingPathComponent(name))
+        }
+        write("x", to: outside.appendingPathComponent("o.md"))
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("exec.md").path)
+        func link(_ name: String, to target: URL) {
+            try? fm.createSymbolicLink(at: folder.appendingPathComponent(name), withDestinationURL: target)
+        }
+        link("app.md", to: folder.appendingPathComponent("X.app"))
+        link("out.md", to: outside.appendingPathComponent("o.md"))
+        link("outdir", to: outside)
+        link("in.md", to: folder.appendingPathComponent("A b.md"))
+        if let data = try? folder.appendingPathComponent("X.app").bookmarkData(options: .suitableForBookmarkFile) {
+            try? URL.writeBookmarkData(data, to: folder.appendingPathComponent("alias.md"))
+        }
+
+        func action(_ link: String) -> LinkAction { LinkPolicy.action(for: link, in: folder) }
+        func opens(_ link: String, _ name: String) -> Bool {
+            if case .open(let url) = action(link) { return url.isFileURL && url.path.hasSuffix("/Notes/" + name) }
+            return false
+        }
+        func reveals(_ link: String, _ name: String) -> Bool {
+            if case .reveal(let url) = action(link) { return url.path.hasSuffix(name) }
+            return false
+        }
+        for link in ["https://example.com/a?b#c", "HTTP://example.com", "mailto:a@example.com"] {
+            check("opens \(link)", action(link) == .open(URL(string: link)!))
+        }
+        check("opens a note next to it", opens("A%20b.md", "A b.md") && opens("A b.md", "A b.md"))
+        check("opens an image in assets", opens("assets/i.PNG", "assets/i.PNG"))
+        check("opens a note by file URL", opens(folder.appendingPathComponent("A b.md").absoluteString, "A b.md"))
+        check("opens a note through a link that stays inside", opens("in.md", "A b.md") && opens("assets/../A b.md", "A b.md"))
+        for name in ["X.app", "run.command", "run.sh", "page.html", "plain", "exec.md", "dir.md", "alias.md"] {
+            check("only reveals \(name)", reveals(name, "/Notes/" + name)
+                && reveals(folder.appendingPathComponent(name).absoluteString, "/Notes/" + name))
+        }
+        check("only reveals what a symbolic link disguises", reveals("app.md", "/Notes/X.app"))
+        for link in ["../Notes2/o.md", "%2E%2E/Notes2/o.md", "out.md", "outdir/o.md", "assets/../../Notes2/o.md",
+                     outside.appendingPathComponent("o.md").absoluteString,
+                     folder.absoluteString + "/../Notes2/o.md"] {
+            check("only reveals a file outside the folder (\(link.suffix(20)))", reveals(link, "/Notes2/o.md"))
+        }
+        for link in ["smb://host/share", "x-apple.systempreferences:", "javascript:alert(1)", "ftp://host/a.md",
+                     "file://host/a.md", "missing.md", "//host/a.md"] {
+            check("refuses \(link)", action(link) == .refuse)
+        }
+    }
+
+    private static func clickingLinks() {
+        let editor = EditorController(text: "\n[label](smb://host/share)", styler: styler())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 190), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        guard let content = window.contentView else { return }
+        editor.scrollView.frame = content.bounds
+        content.addSubview(editor.scrollView)
+        defer { editor.scrollView.removeFromSuperview() }
+        editor.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.layoutManager.ensureLayout(for: editor.container)
+        let glyph = editor.layoutManager.glyphIndexForCharacter(at: 3)
+        let rect = editor.layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: editor.container)
+        let origin = editor.textView.textContainerOrigin
+        var clicked: [String] = []
+        editor.textView.openLink = { clicked.append($0) }
+        let point = NSPoint(x: rect.midX + origin.x, y: rect.midY + origin.y)
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: editor.textView.convert(point, to: nil),
+                                            modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 1, pressure: 1) else { return }
+        editor.textView.mouseDown(with: down)
+        check("⌘-click hands the link's target over", clicked == ["smb://host/share"])
+    }
+
+    private static func remoteImagePolicy() {
+        func allows(_ url: String, _ addresses: [RemoteImagePolicy.Address] = [[93, 184, 216, 34]]) -> Bool {
+            RemoteImagePolicy.allows(URL(string: url)!) { _ in addresses }
+        }
+        check("images: public HTTPS host", allows("https://example.com/a.png"))
+        check("images: not over HTTP", !allows("http://example.com/a.png"))
+        check("images: not from local names", !allows("https://localhost/a") && !allows("https://a.localhost./a")
+            && !allows("https://printer.local/a"))
+        check("images: not from a host that doesn't resolve", !allows("https://example.com/a.png", []))
+        check("images: every address must be public", !allows("https://example.com/a", [[93, 184, 216, 34], [10, 0, 0, 1]]))
+        // Literal addresses go through the system's own parser, no lookup involved.
+        for host in ["127.0.0.1", "127.1", "2130706433", "0x7f000001", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.1",
+                     "192.168.1.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "[::1]", "[::]", "[fe80::1]", "[fd00::1]",
+                     "[ff02::1]", "[::ffff:127.0.0.1]", "[::ffff:192.168.1.1]", "[64:ff9b::10.0.0.1]", "[2002:7f00:1::]"] {
+            check("images: not from \(host)", !RemoteImagePolicy.allows(URL(string: "https://\(host)/a.png")!))
+        }
+        for host in ["1.1.1.1", "172.32.0.1", "192.169.0.1", "[2606:4700::1111]", "[::ffff:1.1.1.1]"] {
+            check("images: allowed from \(host)", RemoteImagePolicy.allows(URL(string: "https://\(host)/a.png")!))
+        }
+    }
+
+    /// Answers requests in-process: nothing reaches the network.
+    private final class StubServer: URLProtocol {
+        nonisolated(unsafe) static var requested: [String] = []
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        override func startLoading() {
+            guard let client, let url = request.url else { return }
+            StubServer.requested.append(url.absoluteString)
+            func respond(_ status: Int, _ headers: [String: String]) -> HTTPURLResponse {
+                HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            }
+            if url.path.hasPrefix("/to/") {
+                let target = URL(string: "https://\(url.lastPathComponent)/ok")!
+                client.urlProtocol(self, wasRedirectedTo: URLRequest(url: target),
+                                   redirectResponse: respond(302, ["Location": target.absoluteString]))
+                return
+            }
+            let tooLarge = RemoteImageLoader.maxBytes + 1
+            let headers = url.path == "/announced" ? ["Content-Length": "\(tooLarge)"] : [:]
+            client.urlProtocol(self, didReceive: respond(200, headers), cacheStoragePolicy: .allowed)
+            client.urlProtocol(self, didLoad: Data(count: url.path == "/endless" ? tooLarge : 3))
+            client.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    private static func remoteImageLoading() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubServer.self]
+        let loader = RemoteImageLoader(configuration: configuration) { url in
+            RemoteImagePolicy.allows(url) { $0 == "inside.test" ? [[10, 0, 0, 1]] : [[93, 184, 216, 34]] }
+        }
+        func load(_ url: String) -> Int? {
+            nonisolated(unsafe) var size: Int?
+            let done = DispatchSemaphore(value: 0)
+            loader.load(URL(string: url)!) { data in
+                size = data?.count
+                done.signal()
+            }
+            if done.wait(timeout: .now() + 5) == .timedOut { check("images: \(url) finishes", false) }
+            return size
+        }
+        StubServer.requested = []
+        check("images: fetched from a public host", load("https://img.test/ok") == 3)
+        check("images: redirect to a public host followed", load("https://img.test/to/cdn.test") == 3)
+        check("images: refused host", load("https://inside.test/ok") == nil)
+        check("images: redirect to a refused host", load("https://img.test/to/inside.test") == nil)
+        check("images: a refused host is never contacted", !StubServer.requested.contains { $0.contains("//inside.test") }
+            && StubServer.requested.count == 4)
+        check("images: too large by its header", load("https://img.test/announced") == nil)
+        check("images: too large without saying so", load("https://img.test/endless") == nil)
+    }
+
+    private static func deepNesting() {
+        func isPlain(_ out: NSAttributedString, _ at: Int) -> Bool {
+            out.attribute(.mdQuote, at: at, effectiveRange: nil) == nil && out.attribute(.mdMarker, at: at, effectiveRange: nil) == nil
+        }
+        func isBold(_ out: NSAttributedString, _ at: Int) -> Bool {
+            (out.attribute(.font, at: at, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+        }
+        let few = styler().render(String(repeating: ">", count: 50) + " a")
+        check("50 nested quotes are still styled", few.attribute(.mdQuote, at: 0, effectiveRange: nil) != nil)
+        let reference = styler().render("[label][id]\n\n" + String(repeating: ">", count: 200) + " a\n\n[id]: https://example.com\n\nb")
+        check("a link definition after a block nested too deep still counts",
+              reference.attribute(.mdLink, at: 1, effectiveRange: nil) as? String == "https://example.com" && isPlain(reference, 13))
+        for depth in [3_000, 10_000, 50_000] {
+            func times(_ s: String) -> String { String(repeating: s, count: depth) }
+            let staircase = (0..<depth / 50).map { String(repeating: " ", count: $0 * 2) + "- a" }.joined(separator: "\n")
+            let cases = [
+                "quotes": times(">") + " a", "spaced quotes": times("> ") + "a", "quotes in lists": times("- > ") + "a",
+                "list markers": times("- ") + "a", "nested list": staircase,
+                "emphasis": times("*a ") + times("a*"), "strong": times("**") + "a" + times("**"),
+                "leading blanks": times(" ") + "- a", "images": times("![") + "a" + times("](b)"), "links": times("[") + "a" + times("](b)"),
+            ]
+            for (name, text) in cases.sorted(by: { $0.key < $1.key }) {
+                log("rendering \(depth) \(name)")   // the last line in the log if this crashes
+                let started = Date()
+                let note = "**x**\n\n" + text + "\n\n**y**"
+                let out = styler().render(note)
+                let time = Date().timeIntervalSince(started)
+                check("\(depth) \(name): neighbours styled (\(Int(time * 1000)) ms)",
+                      isBold(out, 2) && isBold(out, (note as NSString).length - 3))
+                if name == "quotes" { check("\(depth) quotes stay plain", isPlain(out, 7)) }
+            }
+            // The way it reaches the app: a file in the notes folder, opened, laid out and edited.
+            let folder = tempFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            write(times(">") + " a", to: folder.appendingPathComponent("deep.md"))
+            let started = Date()
+            let store = NoteStore(folder: folder)
+            guard let editor = store.notes.first?.editor else { return check("the deep note loads", false) }
+            editor.layoutManager.ensureLayout(for: editor.container)
+            editor.textView.insertText("b", replacementRange: NSRange(location: depth, length: 0))
+            check("a note with \(depth) quotes opens and can be edited (\(Int(Date().timeIntervalSince(started) * 1000)) ms)",
+                  editor.text.hasSuffix("b a"))
         }
     }
 

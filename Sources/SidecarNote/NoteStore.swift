@@ -360,12 +360,6 @@ final class NoteStore: ObservableObject {
         restyleAll()
     }
 
-    /// Resolves a link target: absolute URLs as-is, anything else relative to the notes folder.
-    func resolve(_ link: String) -> URL? {
-        if let url = URL(string: link), url.scheme != nil { return url }
-        return folder.appendingPathComponent(link.removingPercentEncoding ?? link)
-    }
-
     // MARK: Folder
 
     /// Moves every note (and its assets) into a new folder.
@@ -397,6 +391,7 @@ final class NoteStore: ObservableObject {
     private var imageCache: [String: NSImage] = [:]
     /// Missing / failed images are retried after a while, not on every keystroke.
     private var imageFailures: [String: Date] = [:]
+    private let remoteImages = RemoteImageLoader()
     private var pendingRemote: Set<String> = []
     private var restyleWork: DispatchWorkItem?
 
@@ -429,7 +424,7 @@ final class NoteStore: ObservableObject {
     private func fetchRemote(_ url: URL, key: String) {
         guard !pendingRemote.contains(key) else { return }
         pendingRemote.insert(key)
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+        remoteImages.load(url) { [weak self] data in
             let image = data.flatMap(NSImage.init(data:))
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -441,7 +436,7 @@ final class NoteStore: ObservableObject {
                     self.imageFailures[key] = Date()
                 }
             }
-        }.resume()
+        }
     }
 
     /// Several images finishing together cause one restyle.

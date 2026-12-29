@@ -223,7 +223,7 @@ final class MarkdownStyler {
         let out = NSMutableAttributedString(string: string, attributes: baseAttributes)
         guard !string.isEmpty else { return out }
         let (source, extended) = MarkdownStyler.parseSource(string)
-        let document = Document(parsing: source)
+        let document = Document(parsing: NestingLimit.apply(to: source))
         let map = SourceMap(string, extendedLines: extended)
         map.calibrate(document)
         var ctx = Context(out: out, map: map)
@@ -237,9 +237,10 @@ final class MarkdownStyler {
     }
 
     /// A line holding nothing but a list marker ("- ", "  1."), as left by Return / Tab in a list.
-    private static let emptyItem = try! NSRegularExpression(pattern: #"^[ \t]*(?:>[ \t]?)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]*$"#)
+    /// Possessive quantifiers here and below: backtracking would take quadratic time on a deeply indented line.
+    private static let emptyItem = try! NSRegularExpression(pattern: #"^[ \t]*+(?:>[ \t]?+)*+[ \t]*+(?:[-*+]|\d{1,9}[.)])[ \t]*+$"#)
     /// The number of an indented ordered item.
-    private static let nestedNumber = try! NSRegularExpression(pattern: #"^[ \t]*(?:>[ \t]?)*[ \t]+(\d{1,9})[.)](?:[ \t]|$)"#)
+    private static let nestedNumber = try! NSRegularExpression(pattern: #"^[ \t]*+(?:>[ \t]?+)*+[ \t]*+(?<=[ \t])(\d{1,9})[.)](?:[ \t]|$)"#)
 
     /// The text handed to the parser. CommonMark lets neither an empty item nor an ordered item numbered other
     /// than 1 interrupt a paragraph, which is exactly what a note looks like while a list is being typed:

@@ -238,7 +238,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let old = currentEditor
         currentEditor = editor
         editor.textView.storeImage = { [weak store] data, ext in store?.storeImage(data: data, fileExtension: ext) }
-        editor.textView.resolveLink = { [weak store] link in store?.resolve(link) }
+        editor.textView.openLink = { [weak self] link in self?.openLink(link) }
         editor.textView.canReopenClosedNote = { [weak store] in store?.canReopen ?? false }
         editor.textView.reopenClosedNote = { [weak store] in store?.reopenLastClosed() }
         editor.restyleIfNeeded()
@@ -317,6 +317,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         case .reopenable: toast.show("Closed — ⌘Z to reopen")
         case .failed: toast.show("Couldn’t close — note kept open")
         case .closed: break
+        }
+    }
+
+    private func openLink(_ link: String) {
+        switch LinkPolicy.action(for: link, in: store.folder) {
+        case .open(let url): NSWorkspace.shared.open(url)
+        case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .refuse: toast.show("Can’t open this link")
         }
     }
 
