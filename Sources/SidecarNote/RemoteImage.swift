@@ -7,6 +7,8 @@ enum RemoteImagePolicy {
     typealias Address = [UInt8]
 
     /// HTTPS only, and every address of the host must be public. Resolves the host, so not for the main thread.
+    /// The connection looks the host up again; should the answer change in between, the certificate check still
+    /// keeps the request from being sent to a device that can't prove to be that host.
     static func allows(_ url: URL, resolve: (String) -> [Address] = addresses(of:)) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased() else { return false }
         let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))

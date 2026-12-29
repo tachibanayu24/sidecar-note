@@ -39,9 +39,8 @@ enum NestingLimit {
         while let current = block {
             block = cmark_node_next(current)
             if isTooDeep(current) {
-                let end = block.map { Int(cmark_node_get_start_line($0)) } ?? Int.max
                 let start = Int(cmark_node_get_start_line(current))
-                result.append(start..<max(start + 1, end))
+                result.append(start..<max(start, Int(cmark_node_get_end_line(current))) + 1)
             }
         }
         return result

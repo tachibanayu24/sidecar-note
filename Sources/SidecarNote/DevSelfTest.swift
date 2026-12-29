@@ -729,6 +729,9 @@ enum DevSelfTest {
         }
         let few = styler().render(String(repeating: ">", count: 50) + " a")
         check("50 nested quotes are still styled", few.attribute(.mdQuote, at: 0, effectiveRange: nil) != nil)
+        let reference = styler().render("[label][id]\n\n" + String(repeating: ">", count: 200) + " a\n\n[id]: https://example.com\n\nb")
+        check("a link definition after a block nested too deep still counts",
+              reference.attribute(.mdLink, at: 1, effectiveRange: nil) as? String == "https://example.com" && isPlain(reference, 13))
         for depth in [3_000, 10_000, 50_000] {
             func times(_ s: String) -> String { String(repeating: s, count: depth) }
             let staircase = (0..<depth / 50).map { String(repeating: " ", count: $0 * 2) + "- a" }.joined(separator: "\n")
