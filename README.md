@@ -74,7 +74,7 @@ Tabs appear once there are two notes; with one note it's just the glass. Blank n
 | `⌘↩` | Toggle the checkbox (turns plain lines, bullets and quotes into tasks) |
 | Click a checkbox | Toggle it |
 | `⌘B` `⌘I` `⌘⇧X` `⌘E` | Bold · italic · strikethrough · inline code |
-| `⌘`-click a link | Open it |
+| `⌘`-click a link | Web and mail links open, as do notes, text, PDFs and images inside the notes folder; any other file is shown in Finder, any other kind of link is refused |
 | Paste / drop an image | Saved to `assets/`, shown inline |
 | `⌘F`, `⌘G`, `⌘⇧G` | Find in note |
 | `⌘+` `⌘-` `⌘0` | Text size |
@@ -89,6 +89,8 @@ Shortcut, four-finger swipe, theme, focus glow, opacity (tinted clear glass → 
 
 Notes are plain `.md` files in `~/Library/Application Support/com.tachibanayu24.SidecarNote/Notes/` (changeable in Settings; existing notes move along). They are saved as you type and written back in the encoding they were read with. If another app changed a file while it had unsaved edits here, that version is kept next to it as `name (conflict yyyyMMdd-HHmmss).md`.
 
+Showing a note that embeds a remote image (`![](https://…)`) contacts that server right away. Only public HTTPS hosts are contacted, and images over 20 MB are not loaded.
+
 ## How it works
 
 | | |
@@ -97,10 +99,13 @@ Notes are plain `.md` files in `~/Library/Application Support/com.tachibanayu24.
 | `PanelPlacement` | Where the panel sits: per-display memory, edge snapping, slide direction |
 | `FocusGlow` | Click-through child window drawing the shadow and the focus halo |
 | `MarkdownStyler` | [swift-markdown](https://github.com/swiftlang/swift-markdown) AST → text attributes; syntax is dimmed or collapsed, never removed |
+| `NestingLimit` | Leaves blocks nested more than 100 levels deep as plain text |
 | `MarkdownLayoutManager` | Draws checkboxes, bullets, code panels, quote bars, rules and images |
 | `Editor` | A TextKit 1 editor per note: list editing, commands, IME-safe restyling |
 | `ListDocument` | The note as lines for the list commands: item blocks, moving, drop levels, renumbering |
 | `NoteStore` | Files, tabs, autosave, reopen-after-close |
+| `LinkPolicy` | What `⌘`-clicking a link may open |
+| `RemoteImageLoader` + `RemoteImagePolicy` | Fetches remote images: which hosts, how much |
 | `GestureMonitor` + `CMultitouch` | Four-finger swipe from every trackpad via MultitouchSupport |
 
 `Vendor/` holds [Highlightr](https://github.com/raspu/Highlightr) and [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts), patched so the app needs no SwiftPM resource bundles (SwiftPM's generated lookup can't find them inside a signed app): Highlightr loads its assets from `Contents/Resources/Highlightr.bundle`, and KeyboardShortcuts has its English strings compiled in.
@@ -119,7 +124,7 @@ swift build                        # compile
 swift scripts/make-icon.swift      # regenerate the icon
 ```
 
-The dev app never takes the keyboard and writes to `/tmp/sidecar-dev.log`. When it receives the distributed notification `SidecarNoteDev.selftest` it runs an in-process self-test of the editor commands, styling, store and panel placement (and saves pictures of the list grip and insertion bar to `/tmp/sidecar-dev-grip.png` and `/tmp/sidecar-dev-drop.png`).
+The dev app never takes the keyboard and writes to `/tmp/sidecar-dev.log`. When it receives the distributed notification `SidecarNoteDev.selftest` it runs an in-process self-test of the editor commands, styling, links, images, store and panel placement (and saves pictures of the list grip and insertion bar to `/tmp/sidecar-dev-grip.png` and `/tmp/sidecar-dev-drop.png`).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

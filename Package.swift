@@ -8,6 +8,7 @@ let package = Package(
         .package(path: "Vendor/KeyboardShortcuts"),  // patched: no resource bundle
         .package(url: "https://github.com/sindresorhus/LaunchAtLogin-Modern", from: "1.1.0"),
         .package(url: "https://github.com/swiftlang/swift-markdown", from: "0.9.0"),
+        .package(url: "https://github.com/swiftlang/swift-cmark.git", from: "0.9.0"),  // the parser behind swift-markdown
         .package(path: "Vendor/Highlightr"),  // patched: assets loaded from the app bundle
     ],
     targets: [
@@ -19,6 +20,8 @@ let package = Package(
                 "KeyboardShortcuts",
                 .product(name: "LaunchAtLogin", package: "LaunchAtLogin-Modern"),
                 .product(name: "Markdown", package: "swift-markdown"),
+                .product(name: "cmark-gfm", package: "swift-cmark"),
+                .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
                 "Highlightr",
                 "CMultitouch",
             ],

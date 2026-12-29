@@ -184,7 +184,7 @@ final class MarkdownTextView: NSTextView {
     weak var styler: MarkdownStyler?
     let placeholderSeed = Int.random(in: 0..<10_000)
     var storeImage: ((Data, String) -> String?)?
-    var resolveLink: ((String) -> URL?)?
+    var openLink: ((String) -> Void)?
     /// Right after a note is closed, ⌘Z brings it back (instead of undoing typing in this note).
     var canReopenClosedNote: (() -> Bool)?
     var reopenClosedNote: (() -> Void)?
@@ -272,8 +272,8 @@ final class MarkdownTextView: NSTextView {
             return
         }
         if event.modifierFlags.contains(.command), let (value, _) = attribute(.mdLink, at: point),
-           let link = value as? String, let url = resolveLink?(link) {
-            NSWorkspace.shared.open(url)
+           let link = value as? String {
+            openLink?(link)
             return
         }
         isTrackingMouse = true
